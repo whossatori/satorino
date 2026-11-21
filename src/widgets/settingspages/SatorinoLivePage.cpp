@@ -69,7 +69,7 @@ void SatorinoPage::addLiveStatus(GeneralPageView &layout)
         getSettings()->satorinoLiveDesktop)
         ->setTooltip(
             "Use the existing desktop notification backend for offline-to-live "
-            "transitions only. No startup or reconnect alerts. "
+            "transitions after the streamer has been seen offline. "
             "Works only while satorino is running and subject to "
             "OS permissions. When off, the existing Notifications settings "
             "still control desktop alerts.")
@@ -78,8 +78,8 @@ void SatorinoPage::addLiveStatus(GeneralPageView &layout)
     SettingWidget::checkbox("Enable Discord webhook",
                             getSettings()->satorinoLiveDiscordEnabled)
         ->setTooltip(
-            "Post watched offline-to-live transitions to Discord only while "
-            "satorino is running. No app-start or reconnect messages.")
+            "Sign in to Twitch and leave Satorino running. Discord alerts "
+            "start after a watched streamer has been seen offline.")
         ->addKeywords({"live status", "Discord", "webhook"})
         ->addTo(layout);
 

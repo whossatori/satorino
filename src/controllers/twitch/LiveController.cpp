@@ -127,12 +127,11 @@ void TwitchLiveController::request(std::optional<QStringList> optChannelIDs)
                         {
                             if (auto channel = it->second.ptr.lock(); channel)
                             {
-                                // satorino: observe real poll results, not synthetic channel state changes.
+                                // satorino: real poll results share one notification baseline across tabs.
                                 getApp()
                                     ->getNotifications()
-                                    ->observeSatorinoLive(
-                                        channel->getName(), result.second,
-                                        !it->second.wasChecked);
+                                    ->observeSatorinoLive(channel->getName(),
+                                                          result.second);
                                 channel->updateStreamStatus(
                                     result.second, !it->second.wasChecked);
                                 it->second.wasChecked = true;

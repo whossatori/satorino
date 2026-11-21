@@ -174,7 +174,7 @@ std::optional<int> webhookRetryDelay(int status, int retries,
 }
 
 bool GoLiveTracker::observe(const QString &login, bool live,
-                            const QString &streamId, qint64 nowMs, bool initial)
+                            const QString &streamId, qint64 nowMs)
 {
     const auto name = normalizedLogin(login);
     if (name.isEmpty())
@@ -197,8 +197,8 @@ bool GoLiveTracker::observe(const QString &login, bool live,
         return false;
     }
     auto &state = it->second;
-    const bool notify = !initial && !state.live && live &&
-                        !streamId.isEmpty() && streamId != state.streamId &&
+    const bool notify = !state.live && live && !streamId.isEmpty() &&
+                        streamId != state.streamId &&
                         (!state.sentAt || nowMs - *state.sentAt >= COOLDOWN_MS);
     state.live = live;
     state.observedAt = nowMs;

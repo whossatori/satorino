@@ -38,7 +38,7 @@ public:
     static constexpr qint64 COOLDOWN_MS = 10 * 60 * 1000;
     static constexpr int MAX_STREAMERS = 512;
     bool observe(const QString &login, bool live, const QString &streamId,
-                 qint64 nowMs, bool initial = false);
+                 qint64 nowMs);
     void retain(const QStringList &logins);
 
 private:

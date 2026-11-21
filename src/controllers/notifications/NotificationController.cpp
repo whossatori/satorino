@@ -11,6 +11,7 @@
 #include "messages/Message.hpp"
 #include "messages/MessageBuilder.hpp"
 #include "providers/twitch/api/Helix.hpp"
+#include "providers/twitch/TwitchChannel.hpp"  // satorino: fallback until a room ID is known
 #include "providers/twitch/TwitchIrcServer.hpp"
 #include "singletons/Settings.hpp"
 #include "singletons/StreamerMode.hpp"
@@ -205,8 +206,11 @@ void NotificationController::fetchFakeChannels()
     for (size_t i = 0; i < this->channelMap[Platform::Twitch].raw().size(); i++)
     {
         const auto &name = this->channelMap[Platform::Twitch].raw()[i];
-        auto chan = getApp()->getTwitch()->getChannelOrEmpty(name);
-        if (chan->isEmpty())
+        const auto channel = getApp()->getTwitch()->getChannelOrEmpty(name);
+        const auto *twitchChannel =
+            dynamic_cast<const TwitchChannel *>(channel.get());
+        // satorino: the open-tab poll starts once the room ID is assigned.
+        if (!twitchChannel || twitchChannel->roomId().isEmpty())
         {
             channels.push_back(name);
         }
@@ -254,8 +258,8 @@ void NotificationController::fetchFakeChannels()
 void NotificationController::updateFakeChannel(
     const QString &channelName, const std::optional<HelixStream> &stream)
 {
-    // satorino: observe every existing closed-tab poll, including offline baselines.
-    this->observeSatorinoLive(channelName, stream, false);
+    // satorino: observe every login-based poll, including offline baselines.
+    this->observeSatorinoLive(channelName, stream);
     bool live = stream.has_value();
     qCDebug(chatterinoNotification).nospace().noquote()
         << "[FakeTwitchChannel " << channelName

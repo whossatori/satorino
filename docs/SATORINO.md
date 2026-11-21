@@ -1416,3 +1416,16 @@ The plugin's `/gql/` route returned HTTP 404. A focused WSL harness
 verified the payloads with and without an ID, refusal, lookup errors
 and account switching. Live authenticated delivery, permanent
 subscription eligibility and full builds are **NOT RUN**.
+
+## Stage G batch 50
+
+Live notifications poll watched channels by login until an open Twitch
+tab has a room ID. The login and room-ID polls share one offline
+baseline, so an open tab's first poll can deliver a go-live alert
+after an offline observation. A channel already live on its first
+observation stays silent, and the same stream ID never alerts twice.
+
+A focused Linux Qt harness with simulated Twitch and Discord
+verified the polling handoff, closed-tab alerts, duplicate
+suppression, and the independent test message. The Linux AppImage
+and live Twitch-to-Discord delivery are **NOT RUN**.

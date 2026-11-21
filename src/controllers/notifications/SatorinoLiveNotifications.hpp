@@ -25,8 +25,8 @@ class LiveNotifications : public QObject
 public:
     LiveNotifications();
     void setWatched(const QStringList &logins);
-    void observe(const QString &login, const std::optional<HelixStream> &stream,
-                 bool initial);
+    void observe(const QString &login,
+                 const std::optional<HelixStream> &stream);
     void test(std::function<void(QString)> result);
 
 private:

@@ -75,9 +75,9 @@ TEST(SatorinoLive, OfflineToLiveNotifiesOnceAcrossSources)
 TEST(SatorinoLive, ReconnectAndSameStreamNeverNotify)
 {
     GoLiveTracker tracker;
-    tracker.observe("test_streamer", false, {}, 0);
-    EXPECT_FALSE(tracker.observe("test_streamer", true, "stream1", 1, true));
-    tracker.observe("test_streamer", false, {}, 2);
+    EXPECT_FALSE(tracker.observe("test_streamer", true, "stream1", 0));
+    EXPECT_FALSE(tracker.observe("test_streamer", true, "stream1", 1));
+    EXPECT_FALSE(tracker.observe("test_streamer", false, {}, 2));
     EXPECT_FALSE(tracker.observe("test_streamer", true, "stream1",
                                  GoLiveTracker::COOLDOWN_MS + 3));
     EXPECT_FALSE(tracker.observe("test_streamer", true, "stream1",

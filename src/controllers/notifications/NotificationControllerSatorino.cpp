@@ -29,8 +29,7 @@ void NotificationController::syncSatorinoWatchList()
 }
 
 void NotificationController::observeSatorinoLive(
-    const QString &login, const std::optional<HelixStream> &stream,
-    bool initial)
+    const QString &login, const std::optional<HelixStream> &stream)
 {
     // satorino: use existing metadata only; never add a request for migration.
     if (stream)
@@ -44,7 +43,7 @@ void NotificationController::observeSatorinoLive(
         this->satorinoLive_ = std::make_shared<satorino::LiveNotifications>();
     }
     this->syncSatorinoWatchList();
-    this->satorinoLive_->observe(login, stream, initial);
+    this->satorinoLive_->observe(login, stream);
 }
 
 void NotificationController::testSatorinoWebhook(

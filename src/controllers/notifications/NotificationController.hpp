@@ -37,8 +37,7 @@ public:
     void initialize();
     // satorino: observe existing open/closed-channel polls; never poll a second time.
     void observeSatorinoLive(const QString &login,
-                             const std::optional<HelixStream> &stream,
-                             bool initial);
+                             const std::optional<HelixStream> &stream);
     void syncSatorinoWatchList();
     void testSatorinoWebhook(std::function<void(QString)> result);
 

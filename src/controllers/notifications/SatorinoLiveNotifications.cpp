@@ -45,15 +45,14 @@ void LiveNotifications::setWatched(const QStringList &logins)
 }
 
 void LiveNotifications::observe(const QString &login,
-                                const std::optional<HelixStream> &stream,
-                                bool initial)
+                                const std::optional<HelixStream> &stream)
 {
     assertInGuiThread();
     const auto name = normalizedLogin(login);
     if (!this->watched_.contains(name) ||
         !this->tracker_.observe(name, stream.has_value(),
                                 stream ? stream->id : QString{},
-                                this->clock_.elapsed(), initial))
+                                this->clock_.elapsed()))
     {
         return;
     }
