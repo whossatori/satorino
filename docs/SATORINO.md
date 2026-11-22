@@ -1445,3 +1445,13 @@ A focused Qt harness in WSL passed for all three modes, interleaved
 batches, duplicate recipients, legacy tags, truncated history and
 logging. The new repository IRC regression test, full builds and
 a real Twitch gift batch are **NOT RUN**.
+
+## Stage G batch 52
+
+The macOS packaging step retries DMG verification when `hdiutil`
+reports that the resource is temporarily unavailable. GitHub Actions
+still requires a successful verification before uploading the image.
+
+Bash syntax and five simulated cases passed, including recovery,
+retry exhaustion, and immediate failure on a checksum error.
+A macOS runner build and real DMG verification are **NOT RUN**.

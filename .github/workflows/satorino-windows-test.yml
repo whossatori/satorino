@@ -437,8 +437,24 @@ jobs:
           mkdir dmg
           ditto "$app" dmg/Satorino.app
           ln -s /Applications dmg/Applications
-          hdiutil create -volname Satorino -srcfolder dmg -format UDZO satorino-macos-universal.dmg
-          hdiutil verify satorino-macos-universal.dmg
+          dmg_path=satorino-macos-universal.dmg
+          hdiutil create -volname Satorino -srcfolder dmg -format UDZO "$dmg_path"
+          # The macOS runner can report a temporarily unavailable image just after creation.
+          for attempt in 1 2 3 4 5; do
+            if verification=$(LC_ALL=C hdiutil verify "$dmg_path" 2>&1); then
+              printf '%s\n' "$verification"
+              break
+            else
+              status=$?
+            fi
+            printf '%s\n' "$verification" >&2
+            if [[ "$verification" != *"Resource temporarily unavailable"* || "$attempt" == 5 ]]; then
+              exit "$status"
+            fi
+            delay=$((attempt * 5))
+            echo "Retrying DMG verification in $delay seconds."
+            sleep "$delay"
+          done
 
       - name: Upload macOS DMG
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
