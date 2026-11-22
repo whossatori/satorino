@@ -7,6 +7,7 @@
 #include "common/enums/MessageContext.hpp"
 #include "common/FlagsEnum.hpp"
 #include "messages/MessageFlag.hpp"
+#include "messages/SatorinoGiftSubs.hpp"
 
 #include <memory>
 #include <optional>
@@ -54,6 +55,17 @@ public:
     virtual MessagePtr findMessageByID(QStringView id) = 0;
 
     virtual MessageSinkTraits sinkTraits() const = 0;
+
+    // satorino: update the combined recipient row as Twitch sends each notice.
+    virtual void replaceMessage(const MessagePtr &message,
+                                const MessagePtr &replacement) = 0;
+    satorino::CommunityGiftBatches &communityGiftBatches()
+    {
+        return this->communityGiftBatches_;
+    }
+
+private:
+    satorino::CommunityGiftBatches communityGiftBatches_;
 };
 
 }  // namespace chatterino

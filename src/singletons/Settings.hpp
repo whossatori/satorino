@@ -7,6 +7,7 @@
 #include "common/ChatterinoSetting.hpp"
 #include "common/enums/MessageOverflow.hpp"
 #include "common/enums/UsernameDisplayMode.hpp"
+#include "messages/SatorinoGiftSubs.hpp"
 #include "common/LastMessageLineStyle.hpp"
 #include "common/SignalVector.hpp"
 #include "common/StreamerModeSetting.hpp"
@@ -1348,6 +1349,11 @@ public:
     void unmute(const QString &channelName);
     void enableAutoTranslateChannel(const QString &channelName);
     void disableAutoTranslateChannel(const QString &channelName);
+
+    // satorino: presentation of Twitch community gift-sub batches.
+    EnumStringSetting<satorino::GiftSubsDisplay> satorinoGiftSubsDisplay = {
+        "/satorino/chat/giftSubsDisplay",
+        satorino::GiftSubsDisplay::Individual};
 
     // satorino: preferred provider order for duplicate chat emotes.
     ChatterinoSetting<QStringList> satorinoEmotePriority = {

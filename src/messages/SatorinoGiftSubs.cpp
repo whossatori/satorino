@@ -1,0 +1,89 @@
+// SPDX-FileCopyrightText: 2026 whossatori <satoriyoxi@gmail.com>
+//
+// SPDX-License-Identifier: MIT
+
+#include "messages/SatorinoGiftSubs.hpp"
+
+#include "messages/Message.hpp"
+#include "messages/MessageBuilder.hpp"
+#include "messages/MessageSink.hpp"
+
+#include <algorithm>
+#include <cstddef>
+
+namespace {
+
+constexpr std::size_t MAX_BATCHES = 16;
+constexpr qsizetype MAX_RECIPIENTS = 1000;
+
+}  // namespace
+
+namespace chatterino::satorino {
+
+void CommunityGiftBatches::addSummary(const QString &id, GiftSubsDisplay mode)
+{
+    if (id.isEmpty() || mode == GiftSubsDisplay::Individual ||
+        std::ranges::find(this->batches_, id, &Batch::id) !=
+            this->batches_.end())
+    {
+        return;
+    }
+
+    if (this->batches_.size() == MAX_BATCHES)
+    {
+        this->batches_.erase(this->batches_.begin());
+    }
+    this->batches_.push_back({.id = id, .mode = mode});
+}
+
+bool CommunityGiftBatches::addRecipient(const QString &batchId,
+                                        const QString &recipientId,
+                                        const QString &name,
+                                        const QDateTime &time,
+                                        MessageSink &sink)
+{
+    const auto batch = std::ranges::find(this->batches_, batchId, &Batch::id);
+    if (batch == this->batches_.end())
+    {
+        return false;
+    }
+    if (batch->mode == GiftSubsDisplay::SummaryOnly)
+    {
+        return true;
+    }
+    if (name.isEmpty() || batch->names.size() >= MAX_RECIPIENTS)
+    {
+        return false;
+    }
+    if (batch->recipientIds.contains(recipientId))
+    {
+        return true;
+    }
+
+    if (batch->names.isEmpty())
+    {
+        batch->firstRecipientTime = time;
+    }
+    batch->recipientIds.insert(recipientId);
+    batch->names.push_back(name);
+
+    MessageBuilder builder(systemMessage,
+                           "Users gifted: " + batch->names.join(", "),
+                           batch->firstRecipientTime.time());
+    builder->serverReceivedTime = batch->firstRecipientTime;
+    builder->flags.set(MessageFlag::Subscription, MessageFlag::DoNotLog);
+    auto updated = builder.release();
+    const auto previous = batch->message.lock();
+    batch->message = updated;
+    if (previous)
+    {
+        sink.replaceMessage(previous, updated);
+    }
+    else
+    {
+        sink.addMessage(updated, MessageContext::Original);
+    }
+    return true;
+}
+
+}  // namespace chatterino::satorino

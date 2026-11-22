@@ -122,7 +122,11 @@ public:
     void addOrReplaceClearChat(MessagePtr message, const QDateTime &now) final;
     void disableAllMessages() final;
     void replaceMessage(const MessagePtr &message,
-                        const MessagePtr &replacement);
+                        const MessagePtr &replacement) final;
+    // satorino: preserve the original log when a gift notice is condensed.
+    void logOriginalMessage(
+        const MessagePtr &message,
+        std::optional<MessageFlags> overridingFlags = std::nullopt);
     void replaceMessage(size_t index, const MessagePtr &replacement);
     void replaceMessage(size_t hint, const MessagePtr &message,
                         const MessagePtr &replacement);

@@ -78,6 +78,12 @@ void SatorinoPage::initLayout(GeneralPageView &layout)
                      "paint. Turning this off stops its animation timer.")
         ->addTo(layout);
     this->addEmotePriority(layout);
+    layout.addTitle("Chat");
+    SettingWidget::dropdown("Community gift subs",
+                            getSettings()->satorinoGiftSubsDisplay)
+        ->setTooltip("Choose how Twitch community gift batches appear in chat.")
+        ->addKeywords({"Twitch", "gifted subs", "compress", "recipients"})
+        ->addTo(layout);
     layout.addTitle("Channel point redeems");
     const QStringList keywords{"channel points", "rewards", "redeems",
                                "Twitch"};

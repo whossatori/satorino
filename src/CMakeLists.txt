@@ -1203,6 +1203,8 @@ set(SOURCE_FILES
         controllers/emotes/EmotePriority.hpp
         providers/twitch/TwitchJoinQueue.cpp
         providers/twitch/TwitchJoinQueue.hpp
+        messages/SatorinoGiftSubs.cpp
+        messages/SatorinoGiftSubs.hpp
         # satorino: end additional sources
 
         widgets/splits/ClosedSplits.cpp

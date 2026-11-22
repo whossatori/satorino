@@ -738,6 +738,74 @@ TEST(IrcMessageHandler, RecentMessagesDoNotUpdateCurrentUserState)
     EXPECT_TRUE(channel->isVip());
 }
 
+TEST(IrcMessageHandler, CommunityGiftDisplayModes)
+{
+    using satorino::GiftSubsDisplay;
+    MockApplication app(QString::fromUtf8(SETTINGS_DEFAULT));
+    initializeHelix(&app.helix);
+    auto channel = std::make_shared<TwitchChannel>("pajlada");
+
+    const QByteArray summary =
+        R"(@msg-id=submysterygift;msg-param-origin-id=100;msg-param-mass-gift-count=2;display-name=Gifter;login=gifter;user-id=123;system-msg=Gifter\sis\sgifting\s2\sTier\s1\sSubs\sto\spajlada's\scommunity!;tmi-sent-ts=1751793597378 :tmi.twitch.tv USERNOTICE #pajlada)";
+    const QByteArray firstGift =
+        R"(@msg-id=subgift;msg-param-community-gift-id=100;display-name=Gifter;login=gifter;user-id=123;msg-param-recipient-id=11;msg-param-recipient-display-name=First;msg-param-recipient-user-name=first;system-msg=Gifter\sgifted\sa\sTier\s1\ssub\sto\sFirst!;tmi-sent-ts=1751793597379 :tmi.twitch.tv USERNOTICE #pajlada)";
+    const QByteArray secondGift =
+        R"(@msg-id=subgift;msg-param-community-gift-id=100;display-name=Gifter;login=gifter;user-id=123;msg-param-recipient-id=22;msg-param-recipient-user-name=second;system-msg=Gifter\sgifted\sa\sTier\s1\ssub\sto\ssecond!;tmi-sent-ts=1751793597380 :tmi.twitch.tv USERNOTICE #pajlada)";
+    const QByteArray directGift =
+        R"(@msg-id=subgift;msg-param-origin-id=200;display-name=Gifter;login=gifter;user-id=123;msg-param-recipient-id=33;msg-param-recipient-display-name=Direct;msg-param-recipient-user-name=direct;system-msg=Gifter\sgifted\sa\sTier\s1\ssub\sto\sDirect!;tmi-sent-ts=1751793597381 :tmi.twitch.tv USERNOTICE #pajlada)";
+    const auto parse = [&](const QByteArray &input, MessageSink &sink) {
+        auto notice = std::unique_ptr<Communi::IrcMessage>(
+            Communi::IrcMessage::fromData(input, nullptr));
+        ASSERT_NE(notice, nullptr);
+        IrcMessageHandler::parseMessageInto(notice.get(), sink, channel.get());
+    };
+
+    for (const auto mode :
+         {GiftSubsDisplay::Individual, GiftSubsDisplay::SummaryOnly,
+          GiftSubsDisplay::SummaryWithRecipients})
+    {
+        getSettings()->satorinoGiftSubsDisplay.setValue(
+            qmagicenum::enumNameString(mode));
+        VectorMessageSink sink({}, MessageFlag::RecentMessage);
+        parse(summary, sink);
+        parse(firstGift, sink);
+        parse(secondGift, sink);
+        parse(directGift, sink);
+
+        ASSERT_FALSE(sink.messages().empty());
+        EXPECT_EQ(sink.messages().front()->messageText,
+                  "Gifter is gifting 2 Tier 1 Subs to pajlada's community!");
+        EXPECT_EQ(sink.messages().back()->messageText,
+                  "Gifter gifted a Tier 1 sub to Direct!");
+
+        if (mode == GiftSubsDisplay::Individual)
+        {
+            ASSERT_EQ(sink.messages().size(), 4);
+            EXPECT_EQ(sink.messages()[1]->messageText,
+                      "Gifter gifted a Tier 1 sub to First!");
+        }
+        else if (mode == GiftSubsDisplay::SummaryOnly)
+        {
+            EXPECT_EQ(sink.messages().size(), 2);
+        }
+        else
+        {
+            ASSERT_EQ(sink.messages().size(), 3);
+            EXPECT_EQ(sink.messages()[1]->messageText,
+                      "Users gifted: First, second");
+            EXPECT_TRUE(
+                sink.messages()[1]->flags.has(MessageFlag::RecentMessage));
+        }
+    }
+
+    // A truncated history load should still show a recipient with no summary.
+    VectorMessageSink truncated;
+    parse(firstGift, truncated);
+    ASSERT_EQ(truncated.messages().size(), 1);
+    EXPECT_EQ(truncated.messages()[0]->messageText,
+              "Gifter gifted a Tier 1 sub to First!");
+}
+
 TEST(IrcMessageHandler, EmotePriorityCanOverrideAndRestoreTaggedTwitchEmote)
 {
     MockApplication app(QString::fromUtf8(SETTINGS_DEFAULT));

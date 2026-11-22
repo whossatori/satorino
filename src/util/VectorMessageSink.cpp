@@ -7,6 +7,7 @@
 #include "messages/MessageSimilarity.hpp"
 #include "util/ChannelHelpers.hpp"
 
+#include <algorithm>
 #include <cassert>
 
 namespace chatterino {
@@ -87,6 +88,18 @@ MessagePtr VectorMessageSink::findMessageByID(QStringView id)
         }
     }
     return {};
+}
+
+// satorino: history uses the same recipient grouping as live IRC.
+void VectorMessageSink::replaceMessage(const MessagePtr &message,
+                                       const MessagePtr &replacement)
+{
+    const auto it = std::ranges::find(this->messages_, message);
+    if (it != this->messages_.end())
+    {
+        replacement->flags.set(this->additionalFlags);
+        *it = replacement;
+    }
 }
 
 const std::vector<MessagePtr> &VectorMessageSink::messages() const

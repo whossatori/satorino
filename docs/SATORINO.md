@@ -1429,3 +1429,19 @@ A focused Linux Qt harness with simulated Twitch and Discord
 verified the polling handoff, closed-tab alerts, duplicate
 suppression, and the independent test message. The Linux AppImage
 and live Twitch-to-Discord delivery are **NOT RUN**.
+
+## Stage G batch 51
+
+`Settings > satorino > Chat > Community gift subs` can show the
+individual notices, the Twitch summary alone, or the summary with
+one `Users gifted:` row. Individual notices are the default. The
+chosen mode applies to new batches. Satorino correlates notices by
+Twitch's batch ID in live chat and recent messages. Direct gifts
+and notices without a matching summary display individually.
+Original live notices still go to the chat log and highlight
+handling.
+
+A focused Qt harness in WSL passed for all three modes, interleaved
+batches, duplicate recipients, legacy tags, truncated history and
+logging. The new repository IRC regression test, full builds and
+a real Twitch gift batch are **NOT RUN**.

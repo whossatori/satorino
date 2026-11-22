@@ -63,6 +63,46 @@ const QSet<QString> SUB_MESSAGE_TYPES{
     "resub",  // resub messages
 };
 
+// satorino: older summaries may provide the batch ID in the origin tag.
+QString communityGiftId(Communi::TagsRef tags)
+{
+    const auto id = tags.getOrEmpty("msg-param-community-gift-id");
+    return id.isEmpty() ? tags.getOrEmpty("msg-param-origin-id") : id;
+}
+
+void addGiftRecipientNotice(MessageSink &sink, TwitchChannel &channel,
+                            const MessagePtr &message, Communi::TagsRef tags,
+                            const QDateTime &time)
+{
+    const auto giftId = communityGiftId(tags);
+    if (!giftId.isEmpty())
+    {
+        auto name = tags.getOrEmpty("msg-param-recipient-display-name");
+        if (name.isEmpty())
+        {
+            name = tags.getOrEmpty("msg-param-recipient-user-name");
+        }
+        if (name.isEmpty())
+        {
+            name = tags.getOrEmpty("msg-param-recipient-name");
+        }
+        const auto recipientId = tags.getOrEmpty("msg-param-recipient-id");
+        if (sink.communityGiftBatches().addRecipient(
+                giftId,
+                recipientId.isEmpty() ? name.toCaseFolded() : recipientId, name,
+                time, sink))
+        {
+            if (&sink == &channel)
+            {
+                channel.logOriginalMessage(message);
+            }
+            return;
+        }
+    }
+
+    sink.addMessage(message, MessageContext::Original);
+}
+
 bool deleteActionTargetsMessage(const MessagePtr &message,
                                 const QString &messageID)
 {
@@ -865,10 +905,11 @@ void IrcMessageHandler::parseUserNoticeMessageInto(Communi::IrcMessage *message,
     if (msgType == "subgift")
     {
         // subgifts are special because they include two users
-        const auto [msg, alert] = MessageBuilder::makeSubgiftMessage(
-            tags, calculateMessageTime(message).time(), channel);
+        const auto time = calculateMessageTime(message);
+        const auto [msg, alert] =
+            MessageBuilder::makeSubgiftMessage(tags, time.time(), channel);
 
-        sink.addMessage(msg, MessageContext::Original);
+        addGiftRecipientNotice(sink, *channel, msg, tags, time);
         MessageBuilder::triggerHighlights(channel, alert);
 
         if (msg->flags.has(MessageFlag::ShowInMentions) &&
@@ -994,11 +1035,26 @@ void IrcMessageHandler::parseUserNoticeMessageInto(Communi::IrcMessage *message,
             return;
         }
 
+        const auto time = calculateMessageTime(message);
         auto [msg, alert] = MessageBuilder::makeSystemMessageWithUser(
             parseTagString(messageText), login, displayName, userColor,
-            calculateMessageTime(message).time(), *message, channel);
+            time.time(), *message, channel);
 
-        sink.addMessage(msg, MessageContext::Original);
+        // satorino: keep the Twitch summary and correlate its follow-up notices.
+        if (msgType == "submysterygift" || msgType == "anonsubmysterygift")
+        {
+            sink.communityGiftBatches().addSummary(
+                communityGiftId(tags),
+                getSettings()->satorinoGiftSubsDisplay.getEnum());
+        }
+        if (msgType == "anonsubgift")
+        {
+            addGiftRecipientNotice(sink, *channel, msg, tags, time);
+        }
+        else
+        {
+            sink.addMessage(msg, MessageContext::Original);
+        }
         MessageBuilder::triggerHighlights(channel, alert);
     }
 }

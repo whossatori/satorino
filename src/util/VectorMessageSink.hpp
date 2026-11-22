@@ -30,6 +30,8 @@ public:
     void applySimilarityFilters(const MessagePtr &message) const override;
 
     MessagePtr findMessageByID(QStringView id) override;
+    void replaceMessage(const MessagePtr &message,
+                        const MessagePtr &replacement) override;
 
     MessageSinkTraits sinkTraits() const override;
 

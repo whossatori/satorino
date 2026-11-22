@@ -178,21 +178,9 @@ void Channel::addMessage(MessagePtr message, MessageContext context,
 
     MessagePtr deleted;
 
-    if (context == MessageContext::Original && this->getType() != Type::None)
+    if (context == MessageContext::Original)
     {
-        // Only log original messages
-        auto isDoNotLogSet =
-            (overridingFlags && overridingFlags->has(MessageFlag::DoNotLog)) ||
-            message->flags.has(MessageFlag::DoNotLog);
-
-        if (!isDoNotLogSet)
-        {
-            // Only log messages where the `DoNotLog` flag is not set
-            getApp()->getChatLogger()->addMessage(this->name_, message,
-                                                  this->platform_,
-                                                  this->getCurrentStreamID());
-            this->anythingLogged_ = true;
-        }
+        this->logOriginalMessage(message, overridingFlags);
     }
 
     if (this->messages_.pushBack(message, deleted))
@@ -201,6 +189,23 @@ void Channel::addMessage(MessagePtr message, MessageContext context,
     }
 
     this->messageAppended.invoke(message, overridingFlags);
+}
+
+// satorino: the original gift notice can be logged separately from its row.
+void Channel::logOriginalMessage(const MessagePtr &message,
+                                 std::optional<MessageFlags> overridingFlags)
+{
+    if (this->getType() == Type::None ||
+        (overridingFlags && overridingFlags->has(MessageFlag::DoNotLog)) ||
+        message->flags.has(MessageFlag::DoNotLog))
+    {
+        return;
+    }
+
+    message->freeze();
+    getApp()->getChatLogger()->addMessage(this->name_, message, this->platform_,
+                                          this->getCurrentStreamID());
+    this->anythingLogged_ = true;
 }
 
 void Channel::addSystemMessage(const QString &contents)
