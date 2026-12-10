@@ -86,6 +86,7 @@ jobs:
       VARIANT: ${{ matrix.variant }}
       BUILD_TYPE: ${{ matrix.build_type }}
       LTO: ${{ matrix.lto }}
+      BENCHMARK_BUNDLE: ${{ github.workspace }}/benchmark-bundle
       PACKAGE_NAME: satorino-${{ matrix.variant }}-portable-${{ needs.resolve.outputs.sha7 }}.zip
       EVIDENCE: ${{ github.workspace }}/evidence
 
@@ -176,6 +177,15 @@ jobs:
           }
           $timer = [Diagnostics.Stopwatch]::StartNew()
           try {
+            $toolchain = 'conan_toolchain.cmake'
+            if ($env:BUILD_TYPE -eq 'Release') {
+              # Conan sets a normal variable, which takes precedence over the command-line cache entry.
+              $toolchain = 'perf-release-toolchain.cmake'
+              @'
+          include("${CMAKE_CURRENT_LIST_DIR}/conan_toolchain.cmake")
+          set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreadedDLL")
+          '@ | Set-Content -LiteralPath $toolchain
+            }
             $options = @(
               '-G', 'Ninja'
               '-DCMAKE_CXX_COMPILER=clang-cl'
@@ -183,7 +193,7 @@ jobs:
               '-DCMAKE_RC_COMPILER=llvm-rc'
               '-DCMAKE_LINKER_TYPE=LLD'
               "-DCMAKE_BUILD_TYPE=$env:BUILD_TYPE"
-              '-DCMAKE_TOOLCHAIN_FILE=conan_toolchain.cmake'
+              "-DCMAKE_TOOLCHAIN_FILE=$toolchain"
               '-DUSE_PRECOMPILED_HEADERS=ON'
               '-DBUILD_WITH_CRASHPAD=OFF'
               "-DCHATTERINO_LTO=$env:LTO"
@@ -197,7 +207,10 @@ jobs:
             )
             if ($env:BUILD_TYPE -eq 'Release') {
               # Use the production Conan configuration in both app build types.
-              $options += '-DCMAKE_MAP_IMPORTED_CONFIG_RELEASE=Release;RelWithDebInfo'
+              $options += @(
+                '-DCMAKE_MAP_IMPORTED_CONFIG_RELEASE=Release;RelWithDebInfo'
+                '-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL'
+              )
             }
             cmake @options .. 2>&1 | Tee-Object "$env:EVIDENCE/configure.log"
           } finally {
@@ -215,6 +228,33 @@ jobs:
           } finally {
             "seconds=$($timer.Elapsed.TotalSeconds.ToString('F3', [Globalization.CultureInfo]::InvariantCulture))" >> $env:GITHUB_OUTPUT
           }
+
+      - name: Record source changes after the main build
+        if: ${{ !cancelled() && steps.configure.outcome == 'success' }}
+        working-directory: source
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $status = @(git status --porcelain --untracked-files=all)
+          $payloads = 'lib/twitch-eventsub-ws/src/generated/payloads'
+          $payloadDiff = @(git diff HEAD --stat -- $payloads)
+          $payloadDiffIgnoringCr = @(git diff HEAD --ignore-cr-at-eol --stat -- $payloads)
+          $diagnosis = if ($payloadDiffIgnoringCr.Count) {
+            'Tracked generated payload changes remain after ignoring CR at EOL.'
+          } elseif ($payloadDiff.Count) {
+            'Tracked generated payload changes disappear when ignoring CR at EOL.'
+          } else {
+            'No tracked generated payload changes.'
+          }
+          @(
+            "Worktree: $(if ($status.Count) { 'dirty' } else { 'clean' })"
+            'git status --porcelain --untracked-files=all'
+            $status
+            'git diff HEAD --stat'
+            git diff HEAD --stat
+            'git diff HEAD --ignore-cr-at-eol --stat'
+            git diff HEAD --ignore-cr-at-eol --stat
+            $diagnosis
+          ) | Tee-Object "$env:EVIDENCE/post-build-git.txt"
 
       - name: Package and verify the portable ZIP
         id: package
@@ -252,7 +292,7 @@ jobs:
           }
 
       - name: Capture effective compiler and linker flags
-        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.configure.outcome == 'success' }}
         id: flags
         working-directory: source/build
         run: ../../perf-variant-report.ps1 -Mode Flags -Results $env:EVIDENCE -Variant $env:VARIANT -Lto $env:LTO
@@ -265,7 +305,7 @@ jobs:
           path: |
             evidence/${{ env.PACKAGE_NAME }}
             evidence/BUILD-INFO.txt
-          retention-days: 14
+          retention-days: 3
           if-no-files-found: error
 
       - name: Launch the extracted portable package for 10 seconds
@@ -306,8 +346,10 @@ jobs:
         working-directory: source/build
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
+          Remove-Item Env:CHATTERINO_REQUIRE_CLEAN_GIT -ErrorAction SilentlyContinue
           cmake -DBUILD_TESTS=ON . 2>&1 | Tee-Object "$env:EVIDENCE/configure-tests.log"
-          ninja chatterino-test 2>&1 | Tee-Object "$env:EVIDENCE/build-tests.log"
+          ninja -d keeprsp chatterino-test 2>&1 | Tee-Object "$env:EVIDENCE/build-tests.log"
+          ../../perf-variant-report.ps1 -Mode Crt -Results $env:EVIDENCE -Variant $env:VARIANT -Target bin/chatterino-test.exe
           ../.CI/deploy-crt.ps1 bin
 
       - name: Run the regression suite with both local mock servers
@@ -354,24 +396,58 @@ jobs:
             }
           }
 
-      - name: Build and run the existing benchmarks
+      - name: Build and package the benchmarks
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
-        id: benchmark
+        id: benchmark_build
         timeout-minutes: 25
-        continue-on-error: true
         working-directory: source/build
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
+          Remove-Item Env:CHATTERINO_REQUIRE_CLEAN_GIT -ErrorAction SilentlyContinue
+          conan install .. -s build_type=RelWithDebInfo '-c=tools.cmake.cmaketoolchain:generator=Ninja' `
+            -b missing --output-folder=. -o with_openssl3=True -o with_benchmark=True --format=json `
+            --out-file="$env:EVIDENCE/conan-benchmark-graph.json" 2>&1 |
+              Tee-Object "$env:EVIDENCE/conan-benchmark.log"
+          cmake -DBUILD_BENCHMARKS=ON . 2>&1 | Tee-Object "$env:EVIDENCE/configure-benchmark.log"
+          ninja -d keeprsp chatterino-benchmark 2>&1 | Tee-Object "$env:EVIDENCE/build-benchmark.log"
+          ../../perf-variant-report.ps1 -Mode Crt -Results $env:EVIDENCE -Variant $env:VARIANT -Target bin/chatterino-benchmark.exe
+          $bundle = (New-Item -ItemType Directory -Path $env:BENCHMARK_BUNDLE).FullName
+          windeployqt bin/chatterino-benchmark.exe --release --no-compiler-runtime --no-translations --no-opengl-sw `
+            --dir $bundle --force-openssl --include-plugins qminimal
+          Copy-Item bin/chatterino-benchmark.exe,bin/*.dll "$bundle/" -Force
+          ../.CI/deploy-crt.ps1 $bundle
+          if (!(Test-Path "$bundle/platforms/qminimal.dll" -PathType Leaf)) { throw 'Missing Qt minimal platform plugin.' }
+          Copy-Item "$env:EVIDENCE/BUILD-INFO.txt" "$bundle/"
+          @'
+          Extract the entire bundle and keep the DLLs and plugin directories next to the EXE.
+          Use the Windows PowerShell 7.3+ measurement kit to compare variants on one PC.
+          For a quick smoke check, set $env:QT_QPA_PLATFORM = 'minimal' and run
+          .\chatterino-benchmark.exe --benchmark_list_tests=true
+          '@ | Set-Content "$bundle/RUN.txt"
+
+      - name: Upload benchmark bundle
+        if: ${{ !cancelled() && steps.benchmark_build.outcome == 'success' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: perf-bench-${{ matrix.variant }}-${{ needs.resolve.outputs.sha7 }}
+          path: benchmark-bundle/
+          retention-days: 3
+          if-no-files-found: error
+
+      - name: Run the bundled benchmarks for informational results
+        if: ${{ !cancelled() && steps.benchmark_build.outcome == 'success' }}
+        id: benchmark
+        timeout-minutes: 25
+        continue-on-error: true
+        working-directory: benchmark-bundle
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $env:Path = "$env:SystemRoot/System32;$env:SystemRoot"
+          $env:QT_PLUGIN_PATH = $env:BENCHMARK_BUNDLE
+          $env:QT_QPA_PLATFORM_PLUGIN_PATH = "$env:BENCHMARK_BUNDLE/platforms"
+          $env:QT_QPA_PLATFORM = 'minimal'
           try {
-            conan install .. -s build_type=RelWithDebInfo '-c=tools.cmake.cmaketoolchain:generator=Ninja' `
-              -b missing --output-folder=. -o with_openssl3=True -o with_benchmark=True --format=json `
-              --out-file="$env:EVIDENCE/conan-benchmark-graph.json" 2>&1 |
-                Tee-Object "$env:EVIDENCE/conan-benchmark.log"
-            cmake -DBUILD_BENCHMARKS=ON . 2>&1 | Tee-Object "$env:EVIDENCE/configure-benchmark.log"
-            ninja chatterino-benchmark 2>&1 | Tee-Object "$env:EVIDENCE/build-benchmark.log"
-            ../.CI/deploy-crt.ps1 bin
-            $env:QT_QPA_PLATFORM = 'minimal'
-            & ./bin/chatterino-benchmark.exe --benchmark_repetitions=7 --benchmark_report_aggregates_only=false `
+            & ./chatterino-benchmark.exe --benchmark_repetitions=7 --benchmark_report_aggregates_only=false `
               "--benchmark_out=$env:EVIDENCE/benchmark-$env:VARIANT.json" --benchmark_out_format=json 2>&1 |
                 Tee-Object "$env:EVIDENCE/benchmark.log"
           } catch {
@@ -389,6 +465,7 @@ jobs:
           SMOKE_STATUS: ${{ steps.smoke.outcome }}
           TEST_BUILD_STATUS: ${{ steps.test_build.outcome }}
           TEST_STATUS: ${{ steps.tests.outcome }}
+          BENCHMARK_BUILD_STATUS: ${{ steps.benchmark_build.outcome }}
           BENCHMARK_STATUS: ${{ steps.benchmark.outcome }}
           CONFIGURE_SECONDS: ${{ steps.configure.outputs.seconds }}
           BUILD_SECONDS: ${{ steps.compile.outputs.seconds }}
@@ -401,7 +478,8 @@ jobs:
             build = $env:BUILD_STATUS; build_seconds = $env:BUILD_SECONDS
             package = $env:PACKAGE_STATUS; package_seconds = $env:PACKAGE_SECONDS
             flags = $env:FLAGS_STATUS; smoke = $env:SMOKE_STATUS
-            test_build = $env:TEST_BUILD_STATUS; tests = $env:TEST_STATUS; benchmark = $env:BENCHMARK_STATUS
+            test_build = $env:TEST_BUILD_STATUS; tests = $env:TEST_STATUS
+            benchmark_build = $env:BENCHMARK_BUILD_STATUS; benchmark = $env:BENCHMARK_STATUS
           } | ConvertTo-Json | Set-Content "$env:EVIDENCE/result.json"
 
       - name: Upload variant evidence even when checks fail
@@ -412,7 +490,7 @@ jobs:
           path: |
             evidence/
             !evidence/*.zip
-          retention-days: 14
+          retention-days: 3
           if-no-files-found: error
 
   comparison:
@@ -447,5 +525,5 @@ jobs:
         with:
           name: perf-comparison-${{ needs.resolve.outputs.sha7 }}
           path: COMPARISON.md
-          retention-days: 14
+          retention-days: 3
           if-no-files-found: error

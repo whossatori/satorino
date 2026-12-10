@@ -4,10 +4,11 @@
 
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)] [ValidateSet('Flags', 'Comparison')] [string] $Mode,
+    [Parameter(Mandatory)] [ValidateSet('Flags', 'Crt', 'Comparison')] [string] $Mode,
     [Parameter(Mandatory)] [string] $Results,
     [string] $Variant,
     [ValidateSet('ON', 'OFF')] [string] $Lto,
+    [string] $Target = 'bin/satorino.exe',
     [string] $Output
 )
 
@@ -33,10 +34,50 @@ function Get-Flags([string] $Command, [string] $Pattern) {
     return 'none explicit'
 }
 
-if ($Mode -eq 'Flags') {
+function Get-CrtEvidence([string[]] $Commands) {
+    $compiles = @(
+        foreach ($command in $Commands) {
+            if ($command -notmatch '(?i)(?:^|[\\/"\s])clang-cl(?:\.exe)?(?=["\s])') { continue }
+            $line = Expand-ResponseFile $command
+            if ($line -match '(?i)(?:^|\s)"?[/\-]c"?(?=\s|$)') { $line }
+        }
+    )
+    $wrong = @($compiles | Where-Object {
+        $_ -match '(?i)(?:^|\s)"?[/\-]M(?:Td?|Dd)"?(?=\s|$)' -or
+        $_ -notmatch '(?i)(?:^|\s)"?[/\-]MD"?(?=\s|$)'
+    })
+    $library = $compiles | Where-Object { $_ -match '(?i)twitch-eventsub-ws\.dir[\\/]' } | Select-Object -First 1
+    @{
+        success = $compiles.Count -gt 0 -and $wrong.Count -eq 0 -and $null -ne $library
+        count = $compiles.Count
+        library = $library
+        violations = $wrong
+    }
+}
+
+if ($Mode -in 'Flags', 'Crt') {
+    $commands = @(ninja -t commands $Target)
+    $crt = Get-CrtEvidence $commands
+    $crtSummary = if ($crt.success) { 'CRT: /MD' } else { 'CRT: FAIL (expected /MD)' }
+    $crtEvidence = @(
+        $crtSummary
+        "clang-cl compile commands checked: $($crt.count)"
+        'twitch-eventsub-ws library compile command:'
+        $crt.library
+        if ($crt.violations.Count) {
+            'Commands using a different CRT or missing /MD:'
+            $crt.violations
+        }
+    )
+    $crtEvidence | Set-Content -LiteralPath (Join-Path $Results "CRT-$([IO.Path]::GetFileNameWithoutExtension($Target)).txt")
+    Write-Host "$Target — $crtSummary ($($crt.count) compile commands)"
+    if ($crt.library) { Write-Host $crt.library }
+    if ($Mode -eq 'Crt') {
+        if (!$crt.success) { throw "CRT verification failed for $Variant ($Target)." }
+        return
+    }
     $commandsPath = Join-Path $Results "COMMANDS-$Variant.txt"
     $flagsPath = Join-Path $Results "FLAGS-$Variant.md"
-    $commands = @(ninja -t commands bin/satorino.exe)
     $commands | Set-Content -LiteralPath $commandsPath
     $compilers = [ordered]@{}
     foreach ($file in 'MessageLayout.cpp', 'ChannelView.cpp', 'main.cpp') {
@@ -58,6 +99,8 @@ if ($Mode -eq 'Flags') {
         "# Effective flags — $Variant"
         ''
         "Requested IPO: $Lto. These are explicit switches from Ninja commands. Compiler and linker defaults are not reported as observed flags."
+        ''
+        $crtSummary
         ''
     )
     foreach ($file in $compilers.Keys) {
@@ -94,6 +137,7 @@ if ($Mode -eq 'Flags') {
     Add-Content -LiteralPath (Join-Path $Results 'BUILD-INFO.txt') "LTO command verification: $(if ($verified) { $Lto } else { 'FAILED' })"
     @($compilers.Keys | ForEach-Object { '', "Compile: $_", $compilers[$_] }) + @('', 'Executable link', $link) |
         Add-Content -LiteralPath $commandsPath
+    if (!$crt.success) { throw "CRT verification failed for $Variant ($Target). See CRT-satorino.txt." }
     if (!$verified) { throw "Missing commands or inconsistent LTO switches for $Variant. See FLAGS-$Variant.md." }
     return
 }
@@ -141,8 +185,27 @@ function Get-Stats([double[]] $Values) {
 
 function Get-DependencyIdentity($Graph) {
     if (!$Graph.graph.nodes) { return '' }
-    @($Graph.graph.nodes.Values | Where-Object { $_.ref -and $_.package_id -and $_.context -eq 'host' -and $_.prev } |
-        ForEach-Object { "$($_.ref)#$($_.rrev):$($_.package_id)#$($_.prev)" } | Sort-Object) -join "`n"
+    $identities = foreach ($node in $Graph.graph.nodes.Values) {
+        if (!$node.ref -or !$node.package_id -or $node.context -ne 'host') { continue }
+        $identity = [ordered]@{
+            package = ($node.ref -split '[@#]', 2)[0]
+            package_id = $node.package_id
+        }
+        foreach ($field in 'options', 'settings') {
+            $identity[$field] = [ordered]@{}
+            foreach ($key in ($node[$field].Keys | Sort-Object -CaseSensitive)) {
+                $identity[$field][$key] = $node[$field][$key]
+            }
+        }
+        $identity | ConvertTo-Json -Depth 6 -Compress
+    }
+    ($identities | Sort-Object -CaseSensitive) -join "`n"
+}
+
+function Get-SizeDelta($Size, $ControlSize) {
+    if ($Size -gt 0 -and $ControlSize -gt 0) {
+        Format-Number (100 * ($Size / $ControlSize - 1))
+    }
 }
 
 $report = [Collections.Generic.List[string]]::new()
@@ -152,7 +215,7 @@ $report.Add("Pinned source: $env:EXPECTED_SHA")
 $report.Add('')
 $report.Add('GitHub runner timings are indicative. VM hardware, placement and background load can differ. Use paired trials on one Windows PC for release decisions.')
 $report.Add('')
-Add-Row @('Variant', 'CPU', 'Runner image', 'EXE bytes', 'ZIP bytes', 'DLLs', 'PDB bytes', 'Configure s', 'Build s', 'Package s', 'Tests pass / fail / skip', 'Test build / run', 'Flags', 'Smoke', 'Benchmarks', 'Package')
+Add-Row @('Variant', 'CPU', 'Runner image', 'EXE bytes', 'ZIP bytes', 'DLLs', 'PDB bytes', 'Configure s', 'Build s', 'Package s', 'Tests pass / fail / skip', 'Test build / run', 'Flags', 'Smoke', 'Benchmark build / run', 'Package')
 Add-Row (@('---') * 16)
 
 $artifacts = @{}
@@ -173,12 +236,11 @@ foreach ($entry in $matrix) {
         $result.configure_seconds; $result.build_seconds; $result.package_seconds
         (Get-TestCounts (Join-Path $dir 'tests.xml'))
         "$($result.test_build) / $($result.tests)"
-        $result.flags; $result.smoke; $result.benchmark; $result.package
+        $result.flags; $result.smoke; "$($result.benchmark_build) / $($result.benchmark)"; $result.package
     )
     $artifacts[$name] = @{
-        dir = $dir; runner = $runner; result = $result
+        dir = $dir; runner = $runner; result = $result; sizes = $sizes
         packageIdentity = Get-DependencyIdentity (Read-Json (Join-Path $dir 'conan-graph.json'))
-        benchIdentity = Get-DependencyIdentity (Read-Json (Join-Path $dir 'conan-benchmark-graph.json'))
     }
 }
 
@@ -189,8 +251,8 @@ $control = $artifacts[$baselineName]
 if (!$control) {
     $report.Add('No control result is available for dependency or toolchain comparison.')
 } else {
-    Add-Row @('Variant', 'Same compiler and Qt as control', 'Same Conan host packages as control')
-    Add-Row @('---', '---', '---')
+    Add-Row @('Variant', 'Same compiler and Qt as control', 'Same Conan host packages as control', 'EXE size delta %', 'ZIP size delta %')
+    Add-Row (@('---') * 5)
     foreach ($name in $matrix.variant) {
         if (!$artifacts.ContainsKey($name)) { continue }
         $current = $artifacts[$name]
@@ -198,13 +260,21 @@ if (!$control) {
             elseif ($current.runner.compiler -ceq $control.runner.compiler -and $current.runner.qt -ceq $control.runner.qt) { 'yes' } else { 'no' }
         $packages = if (!$current.packageIdentity -or !$control.packageIdentity) { 'unknown' }
             elseif ($current.packageIdentity -ceq $control.packageIdentity) { 'yes' } else { 'no' }
-        Add-Row @($name, $toolchain, $packages)
+        $exeDelta = $null
+        $zipDelta = $null
+        if ($packages -eq 'yes' -and $toolchain -eq 'yes' -and
+            $current.result.package -eq 'success' -and $control.result.package -eq 'success' -and
+            $current.result.flags -eq 'success' -and $control.result.flags -eq 'success') {
+            $exeDelta = Get-SizeDelta $current.sizes.exe_bytes $control.sizes.exe_bytes
+            $zipDelta = Get-SizeDelta $current.sizes.zip_bytes $control.sizes.zip_bytes
+        }
+        Add-Row @($name, $toolchain, $packages, $exeDelta, $zipDelta)
     }
 }
 $report.Add('')
-$report.Add('## Benchmark observations')
+$report.Add('## CI benchmarks (informational only, different CPUs)')
 $report.Add('')
-$report.Add('Each statistic uses seven raw iterations. SD is sample standard deviation. A negative percentage means lower time than rwdi-nolto. Missing controls, failed flag checks and mismatched toolchain or dependency evidence suppress percentages.')
+$report.Add('Each statistic uses seven raw iterations. SD is sample standard deviation. Run the perf-bench bundles back to back on one Windows PC for timing deltas.')
 $report.Add('')
 $stats = @{}
 foreach ($name in $matrix.variant) {
@@ -235,27 +305,14 @@ foreach ($name in $matrix.variant) {
 }
 
 $report.Add('')
-Add-Row @('Variant', 'Benchmark and unit', 'CPU median', 'CPU SD', 'CPU delta %', 'Real median', 'Real SD', 'Real delta %')
-Add-Row (@('---') * 8)
+Add-Row @('Variant', 'Benchmark and unit', 'CPU median', 'CPU SD', 'Real median', 'Real SD')
+Add-Row (@('---') * 6)
 foreach ($name in $matrix.variant) {
     if (!$stats.ContainsKey($name)) { continue }
-    $current = $artifacts[$name]
-    $baseline = $artifacts[$baselineName]
-    $comparable = $baseline -and $current.packageIdentity -and $current.benchIdentity -and
-        $current.result.flags -eq 'success' -and $baseline.result.flags -eq 'success' -and
-        $current.runner.compiler -ceq $baseline.runner.compiler -and $current.runner.qt -ceq $baseline.runner.qt -and
-        $current.packageIdentity -ceq $baseline.packageIdentity -and $current.benchIdentity -ceq $baseline.benchIdentity
     foreach ($key in ($stats[$name].Keys | Sort-Object)) {
         $value = $stats[$name][$key]
-        $cpuDelta = $null
-        $realDelta = $null
-        if ($comparable -and $stats.ContainsKey($baselineName) -and $stats[$baselineName].ContainsKey($key)) {
-            $reference = $stats[$baselineName][$key]
-            if ($reference.cpu.median -gt 0) { $cpuDelta = Format-Number (100 * ($value.cpu.median / $reference.cpu.median - 1)) }
-            if ($reference.real.median -gt 0) { $realDelta = Format-Number (100 * ($value.real.median / $reference.real.median - 1)) }
-        }
-        Add-Row @($name, $key, (Format-Number $value.cpu.median), (Format-Number $value.cpu.sd), $cpuDelta,
-            (Format-Number $value.real.median), (Format-Number $value.real.sd), $realDelta)
+        Add-Row @($name, $key, (Format-Number $value.cpu.median), (Format-Number $value.cpu.sd),
+            (Format-Number $value.real.median), (Format-Number $value.real.sd))
     }
 }
 $report | Set-Content -LiteralPath $Output -Encoding utf8
