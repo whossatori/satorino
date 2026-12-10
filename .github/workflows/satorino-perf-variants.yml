@@ -1,0 +1,451 @@
+# SPDX-FileCopyrightText: 2026 The Satorino authors
+#
+# SPDX-License-Identifier: MIT
+
+name: Satorino Windows performance variants
+
+on:
+  push:
+    branches: [perf-ci]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch, tag or full commit SHA to build
+        type: string
+        default: satorino
+      variants:
+        description: Comma-separated variant names, or all
+        type: string
+        default: all
+
+permissions:
+  contents: read
+
+env:
+  CHATTERINO_REQUIRE_CLEAN_GIT: On
+  CONAN_VERSION: 2.28.1
+  QT_VERSION: '6.12.0'
+  HTTPBOX_TAG: v0.2.1
+  TWITCH_PUBSUB_SERVER_TAG: v1.0.12
+  GIT_TERMINAL_PROMPT: '0'
+  PUBLIC_REPO: ${{ github.server_url }}/${{ github.repository }}.git
+  WORKFLOW_SHA: ${{ github.workflow_sha }}
+
+jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.resolve.outputs.sha }}
+      sha7: ${{ steps.resolve.outputs.sha7 }}
+      matrix: ${{ steps.resolve.outputs.matrix }}
+    steps:
+      - name: Pin source and select variants
+        id: resolve
+        env:
+          REQUESTED_REF: ${{ inputs.ref || github.sha }}
+          REQUESTED_VARIANTS: ${{ inputs.variants || 'all' }}
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $ref = $env:REQUESTED_REF.Trim()
+          if ($ref -notmatch '^[A-Za-z0-9_][A-Za-z0-9_./-]*$') { throw 'Enter a branch, tag or full SHA.' }
+          git init (Join-Path $env:RUNNER_TEMP 'resolve')
+          Set-Location (Join-Path $env:RUNNER_TEMP 'resolve')
+          git -c credential.helper= fetch --no-tags --depth=1 $env:PUBLIC_REPO $ref
+          $sha = git rev-parse 'FETCH_HEAD^{commit}'
+          $matrix = @(
+            @{ variant = 'rwdi-nolto'; build_type = 'RelWithDebInfo'; lto = 'OFF' }
+            @{ variant = 'rel-nolto';  build_type = 'Release';        lto = 'OFF' }
+            @{ variant = 'rwdi-lto';   build_type = 'RelWithDebInfo'; lto = 'ON' }
+            @{ variant = 'rel-lto';    build_type = 'Release';        lto = 'ON' }
+          )
+          if ($env:REQUESTED_VARIANTS.Trim() -ne 'all') {
+            $requested = @($env:REQUESTED_VARIANTS -split ',' | ForEach-Object { $_.Trim() })
+            foreach ($name in $requested) {
+              if ($name -cnotin $matrix.variant) { throw "Unknown variant '$name'." }
+            }
+            $matrix = @($matrix | Where-Object { $_.variant -cin $requested })
+          }
+          "sha=$sha" >> $env:GITHUB_OUTPUT
+          "sha7=$($sha.Substring(0, 7))" >> $env:GITHUB_OUTPUT
+          "matrix=$(@{ include = $matrix } | ConvertTo-Json -Depth 3 -Compress)" >> $env:GITHUB_OUTPUT
+
+  build:
+    needs: resolve
+    name: ${{ matrix.variant }}
+    runs-on: windows-latest
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.resolve.outputs.matrix) }}
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      SOURCE_SHA: ${{ needs.resolve.outputs.sha }}
+      VARIANT: ${{ matrix.variant }}
+      BUILD_TYPE: ${{ matrix.build_type }}
+      LTO: ${{ matrix.lto }}
+      PACKAGE_NAME: satorino-${{ matrix.variant }}-portable-${{ needs.resolve.outputs.sha7 }}.zip
+      EVIDENCE: ${{ github.workspace }}/evidence
+
+    steps:
+      - name: Check out pinned public source and workflow helper
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          git -c credential.helper= clone --no-checkout $env:PUBLIC_REPO source
+          git -C source -c credential.helper= fetch origin $env:SOURCE_SHA $env:WORKFLOW_SHA
+          git -C source -c core.autocrlf=false checkout --detach $env:SOURCE_SHA
+          git -C source -c credential.helper= -c core.autocrlf=false submodule update --init --recursive
+          if ((git -C source rev-parse HEAD) -cne $env:SOURCE_SHA) { throw 'Source SHA mismatch' }
+          git -C source show "$($env:WORKFLOW_SHA):scripts/perf-variant-report.ps1" |
+            Set-Content -Encoding utf8 perf-variant-report.ps1
+
+      - name: Install Qt
+        uses: jurplel/install-qt-action@a9c63c7c123f3069cff414e7e482d95dfa9d8125 # v4.4.1
+        with:
+          cache: false
+          modules: qtimageformats qtcharts
+          version: ${{ env.QT_VERSION }}
+          aqtsource: git+https://github.com/pzhlkj6612/forked-aqtinstall@7b60b0f64e2fdd28552d7603e9831b027172afb0
+
+      - name: Enable Developer Command Prompt
+        uses: Chatterino/msvc-dev-cmd@24444121cb2805a7adbd23d0f4455d0916af896b # v2.0.7
+        with:
+          arch: x64
+
+      - name: Install sccache
+        uses: hendrikmuhs/ccache-action@d62db5f07c26379fc4b4e0916f098a92573c3b03 # v1.2.23
+        with:
+          variant: sccache
+          save: false
+          key: satorino-perf-tool-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.variant }}
+
+      - name: Set up Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.13'
+
+      - name: Install Clang
+        uses: Nerixyz/install-llvm-action@4af87402e075801cb1ba829dcee5bfafdc733616
+        with:
+          version: 22
+
+      - name: Record toolchain and runner
+        run: |
+          "SCCACHE_DIR=$(Join-Path $env:RUNNER_TEMP "satorino-perf-$env:VARIANT")" >> $env:GITHUB_ENV
+          $PSNativeCommandUseErrorActionPreference = $true
+          New-Item -ItemType Directory -Force $env:EVIDENCE | Out-Null
+          $cpu = (Get-CimInstance Win32_Processor | ForEach-Object { $_.Name.Trim() }) -join ', '
+          $compiler = ((clang-cl --version)[0]).Trim()
+          $qt = (qmake -query QT_VERSION).Trim()
+          @(
+            "Git SHA: $env:SOURCE_SHA"
+            "Variant: $env:VARIANT"
+            "Build type: $env:BUILD_TYPE"
+            "LTO requested: $env:LTO"
+            "Compiler: $compiler"
+            "Qt: $qt"
+            "Runner image: $env:ImageOS $env:ImageVersion"
+            "CPU: $cpu"
+          ) | Set-Content (Join-Path $env:EVIDENCE 'BUILD-INFO.txt')
+          @{ cpu = $cpu; compiler = $compiler; qt = $qt; runner = "$env:ImageOS $env:ImageVersion" } |
+            ConvertTo-Json | Set-Content (Join-Path $env:EVIDENCE 'runner.json')
+          if ($qt -ne $env:QT_VERSION) { throw "Expected Qt $env:QT_VERSION, found $qt" }
+
+      - name: Install production Conan dependencies
+        working-directory: source
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -m pip install "conan==$env:CONAN_VERSION"
+          conan profile detect -f
+          New-Item -ItemType Directory build | Out-Null
+          conan install . -s build_type=RelWithDebInfo '-c=tools.cmake.cmaketoolchain:generator=Ninja' `
+            -b missing --output-folder=build -o with_openssl3=True --format=json --out-file="$env:EVIDENCE/conan-graph.json"
+          conan cache clean --source --build --download '*'
+
+      - name: Configure the portable app
+        id: configure
+        working-directory: source/build
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          # Keep the same sccache-dependent debug format and unwrapped RC as production.
+          $env:Path = ($env:Path -split ';' | Where-Object { $_ -and -not (Test-Path (Join-Path $_ 'ccache.exe')) }) -join ';'
+          foreach ($name in 'RC', 'CXX', 'C') {
+            Remove-Item ('Env:CMAKE_{0}_COMPILER_LAUNCHER' -f $name) -ErrorAction SilentlyContinue
+          }
+          $timer = [Diagnostics.Stopwatch]::StartNew()
+          try {
+            $options = @(
+              '-G', 'Ninja'
+              '-DCMAKE_CXX_COMPILER=clang-cl'
+              '-DCMAKE_C_COMPILER=clang-cl'
+              '-DCMAKE_RC_COMPILER=llvm-rc'
+              '-DCMAKE_LINKER_TYPE=LLD'
+              "-DCMAKE_BUILD_TYPE=$env:BUILD_TYPE"
+              '-DCMAKE_TOOLCHAIN_FILE=conan_toolchain.cmake'
+              '-DUSE_PRECOMPILED_HEADERS=ON'
+              '-DBUILD_WITH_CRASHPAD=OFF'
+              "-DCHATTERINO_LTO=$env:LTO"
+              "-DCHATTERINO_FORCE_LTO=$env:LTO"
+              '-DFORCE_JSON_GENERATION=Off'
+              '-DSKIP_JSON_GENERATION=Off'
+              '-DCHATTERINO_NIGHTLY_BUILD=Off'
+              '-DCHATTERINO_NO_AVIF_PLUGIN=ON'
+              '-DCHATTERINO_UPDATER=OFF'
+              '-DCHATTERINO_SPELLCHECK=On'
+            )
+            if ($env:BUILD_TYPE -eq 'Release') {
+              # Use the production Conan configuration in both app build types.
+              $options += '-DCMAKE_MAP_IMPORTED_CONFIG_RELEASE=Release;RelWithDebInfo'
+            }
+            cmake @options .. 2>&1 | Tee-Object "$env:EVIDENCE/configure.log"
+          } finally {
+            "seconds=$($timer.Elapsed.TotalSeconds.ToString('F3', [Globalization.CultureInfo]::InvariantCulture))" >> $env:GITHUB_OUTPUT
+          }
+
+      - name: Build the portable app
+        id: compile
+        working-directory: source/build
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $timer = [Diagnostics.Stopwatch]::StartNew()
+          try {
+            ninja -d keeprsp 2>&1 | Tee-Object "$env:EVIDENCE/build.log"
+          } finally {
+            "seconds=$($timer.Elapsed.TotalSeconds.ToString('F3', [Globalization.CultureInfo]::InvariantCulture))" >> $env:GITHUB_OUTPUT
+          }
+
+      - name: Package and verify the portable ZIP
+        id: package
+        working-directory: source/build
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $timer = [Diagnostics.Stopwatch]::StartNew()
+          try {
+            windeployqt bin/satorino.exe --release --no-compiler-runtime --no-translations --no-opengl-sw --dir satorino/ --force-openssl
+            Copy-Item bin/satorino.exe satorino/
+            Copy-Item bin/*.dll satorino/ -Force
+            ../.CI/deploy-crt.ps1 satorino
+            'portable' | Out-File satorino/modes -Encoding ASCII
+            $zip = Join-Path $env:EVIDENCE $env:PACKAGE_NAME
+            7z a $zip satorino/
+            $root = (Resolve-Path satorino).Path
+            $files = @(Get-ChildItem -Recurse -File satorino)
+            $relativePaths = @($files | ForEach-Object { $_.FullName.Substring($root.Length + 1) -replace '\\', '/' })
+            @{
+              exe_bytes = (Get-Item satorino/satorino.exe).Length
+              zip_bytes = (Get-Item -LiteralPath $zip).Length
+              dlls = @($files | Where-Object Extension -eq '.dll').Count
+              pdb_bytes = [long](Get-ChildItem bin -Filter satorino.pdb | Measure-Object Length -Sum).Sum
+            } | ConvertTo-Json | Set-Content "$env:EVIDENCE/sizes.json"
+            $required = @(
+              'satorino.exe', 'modes', 'libssl-3-x64.dll', 'libcrypto-3-x64.dll',
+              'Qt6Core.dll', 'Qt6Charts.dll', 'platforms/qwindows.dll', 'tls/qopensslbackend.dll',
+              'imageformats/qwebp.dll', 'VCRUNTIME140.dll', 'MSVCP140.dll'
+            )
+            $missing = @($required | Where-Object { $_ -cnotin $relativePaths })
+            if ($missing.Count) { throw "Missing package files: $($missing -join ', ')" }
+            7z t $zip
+          } finally {
+            "seconds=$($timer.Elapsed.TotalSeconds.ToString('F3', [Globalization.CultureInfo]::InvariantCulture))" >> $env:GITHUB_OUTPUT
+          }
+
+      - name: Capture effective compiler and linker flags
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        id: flags
+        working-directory: source/build
+        run: ../../perf-variant-report.ps1 -Mode Flags -Results $env:EVIDENCE -Variant $env:VARIANT -Lto $env:LTO
+
+      - name: Upload portable package before runtime checks
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: perf-portable-${{ matrix.variant }}-${{ needs.resolve.outputs.sha7 }}
+          path: |
+            evidence/${{ env.PACKAGE_NAME }}
+            evidence/BUILD-INFO.txt
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Launch the extracted portable package for 10 seconds
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
+        id: smoke
+        timeout-minutes: 3
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $root = Join-Path $env:RUNNER_TEMP 'portable-smoke'
+          7z x (Join-Path $env:EVIDENCE $env:PACKAGE_NAME) "-o$root"
+          $env:APPDATA = Join-Path $root 'roaming'
+          $env:LOCALAPPDATA = Join-Path $root 'local'
+          $appDir = Join-Path $root 'satorino'
+          $settings = New-Item -ItemType Directory -Force "$env:APPDATA/Chatterino2/Settings"
+          New-Item -ItemType Directory -Force $env:LOCALAPPDATA | Out-Null
+          '{"appearance":{"theme":{"name":"SatorinoPortableSmokeTest"}}}' |
+            Set-Content (Join-Path $settings.FullName 'settings.json') -Encoding utf8NoBOM
+          $env:QT_FORCE_STDERR_LOGGING = '1'
+          $env:CHATTERINO_LOG_TO_FILE = Join-Path $env:EVIDENCE 'smoke-startup.log'
+          $app = Start-Process "$appDir/satorino.exe" -WorkingDirectory $appDir -WindowStyle Hidden -PassThru `
+            -RedirectStandardOutput "$env:EVIDENCE/smoke-stdout.txt" -RedirectStandardError "$env:EVIDENCE/smoke-stderr.txt"
+          try {
+            Start-Sleep -Seconds 10
+            if ($app.HasExited) { throw ('Early exit: 0x{0:X8}' -f $app.ExitCode) }
+            $readProfile = (Test-Path -LiteralPath $env:CHATTERINO_LOG_TO_FILE) -and
+              (Select-String -LiteralPath $env:CHATTERINO_LOG_TO_FILE -Pattern 'SatorinoPortableSmokeTest.*not found, falling back' -Quiet)
+            if (!$readProfile -or (Test-Path "$env:APPDATA/satorino") -or (Test-Path "$appDir/Settings")) {
+              throw 'Portable launch did not verify the throwaway Chatterino2 profile.'
+            }
+          } finally {
+            if (!$app.HasExited) { Stop-Process -InputObject $app -Force }
+            $app.Dispose()
+          }
+
+      - name: Build test target with the same compiler settings
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        id: test_build
+        working-directory: source/build
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          cmake -DBUILD_TESTS=ON . 2>&1 | Tee-Object "$env:EVIDENCE/configure-tests.log"
+          ninja chatterino-test 2>&1 | Tee-Object "$env:EVIDENCE/build-tests.log"
+          ../.CI/deploy-crt.ps1 bin
+
+      - name: Run the regression suite with both local mock servers
+        if: ${{ !cancelled() && steps.test_build.outcome == 'success' }}
+        id: tests
+        timeout-minutes: 30
+        working-directory: source/build
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $mock = Join-Path $env:RUNNER_TEMP 'mock-servers'
+          New-Item -ItemType Directory -Force $mock | Out-Null
+          Invoke-WebRequest "https://github.com/Chatterino/httpbox/releases/download/$env:HTTPBOX_TAG/httpbox-x86_64-pc-windows-msvc.zip" -OutFile "$mock/http.zip"
+          Invoke-WebRequest "https://github.com/Chatterino/twitch-pubsub-server-test/releases/download/$env:TWITCH_PUBSUB_SERVER_TAG/server-$env:TWITCH_PUBSUB_SERVER_TAG-windows-amd64.zip" -OutFile "$mock/pubsub.zip"
+          Expand-Archive "$mock/http.zip" "$mock/http"
+          Expand-Archive "$mock/pubsub.zip" "$mock/pubsub"
+          $http = Get-ChildItem "$mock/http" -Recurse -Filter httpbox.exe | Select-Object -First 1
+          $pubsub = Get-ChildItem "$mock/pubsub" -Recurse -Filter server.exe | Select-Object -First 1
+          if (!$http -or !$pubsub) { throw 'Could not locate both mock servers' }
+          $servers = @()
+          try {
+            $servers += Start-Process $http.FullName '--port 9051' -WorkingDirectory $http.DirectoryName -WindowStyle Hidden -PassThru
+            $servers += Start-Process $pubsub.FullName '127.0.0.1:9050 127.0.0.1:9052' -WorkingDirectory $pubsub.DirectoryName -WindowStyle Hidden -PassThru
+            foreach ($port in 9050, 9051, 9052) {
+              $ready = $false
+              $deadline = [DateTime]::UtcNow.AddSeconds(20)
+              do {
+                $client = [Net.Sockets.TcpClient]::new()
+                try {
+                  $client.Connect('127.0.0.1', $port)
+                  $ready = $true
+                } catch [Net.Sockets.SocketException] {
+                  Start-Sleep -Milliseconds 250
+                } finally { $client.Dispose() }
+              } until ($ready -or [DateTime]::UtcNow -ge $deadline)
+              if (!$ready) { throw "Mock server port $port did not open" }
+            }
+            $env:QT_QPA_PLATFORM = 'minimal'
+            & ./bin/chatterino-test.exe "--gtest_output=xml:$env:EVIDENCE/tests.xml" 2>&1 |
+              Tee-Object "$env:EVIDENCE/tests.log"
+          } finally {
+            foreach ($server in $servers) {
+              if (!$server.HasExited) { Stop-Process -InputObject $server -Force }
+              $server.Dispose()
+            }
+          }
+
+      - name: Build and run the existing benchmarks
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        id: benchmark
+        timeout-minutes: 25
+        continue-on-error: true
+        working-directory: source/build
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          try {
+            conan install .. -s build_type=RelWithDebInfo '-c=tools.cmake.cmaketoolchain:generator=Ninja' `
+              -b missing --output-folder=. -o with_openssl3=True -o with_benchmark=True --format=json `
+              --out-file="$env:EVIDENCE/conan-benchmark-graph.json" 2>&1 |
+                Tee-Object "$env:EVIDENCE/conan-benchmark.log"
+            cmake -DBUILD_BENCHMARKS=ON . 2>&1 | Tee-Object "$env:EVIDENCE/configure-benchmark.log"
+            ninja chatterino-benchmark 2>&1 | Tee-Object "$env:EVIDENCE/build-benchmark.log"
+            ../.CI/deploy-crt.ps1 bin
+            $env:QT_QPA_PLATFORM = 'minimal'
+            & ./bin/chatterino-benchmark.exe --benchmark_repetitions=7 --benchmark_report_aggregates_only=false `
+              "--benchmark_out=$env:EVIDENCE/benchmark-$env:VARIANT.json" --benchmark_out_format=json 2>&1 |
+                Tee-Object "$env:EVIDENCE/benchmark.log"
+          } catch {
+            $_.ToString() | Set-Content "$env:EVIDENCE/benchmark-error.txt"
+            throw
+          }
+
+      - name: Record variant results
+        if: always()
+        env:
+          CONFIGURE_STATUS: ${{ steps.configure.outcome }}
+          BUILD_STATUS: ${{ steps.compile.outcome }}
+          PACKAGE_STATUS: ${{ steps.package.outcome }}
+          FLAGS_STATUS: ${{ steps.flags.outcome }}
+          SMOKE_STATUS: ${{ steps.smoke.outcome }}
+          TEST_BUILD_STATUS: ${{ steps.test_build.outcome }}
+          TEST_STATUS: ${{ steps.tests.outcome }}
+          BENCHMARK_STATUS: ${{ steps.benchmark.outcome }}
+          CONFIGURE_SECONDS: ${{ steps.configure.outputs.seconds }}
+          BUILD_SECONDS: ${{ steps.compile.outputs.seconds }}
+          PACKAGE_SECONDS: ${{ steps.package.outputs.seconds }}
+        run: |
+          New-Item -ItemType Directory -Force $env:EVIDENCE | Out-Null
+          @{
+            variant = $env:VARIANT; sha = $env:SOURCE_SHA; config = $env:BUILD_TYPE; requested_lto = $env:LTO
+            configure = $env:CONFIGURE_STATUS; configure_seconds = $env:CONFIGURE_SECONDS
+            build = $env:BUILD_STATUS; build_seconds = $env:BUILD_SECONDS
+            package = $env:PACKAGE_STATUS; package_seconds = $env:PACKAGE_SECONDS
+            flags = $env:FLAGS_STATUS; smoke = $env:SMOKE_STATUS
+            test_build = $env:TEST_BUILD_STATUS; tests = $env:TEST_STATUS; benchmark = $env:BENCHMARK_STATUS
+          } | ConvertTo-Json | Set-Content "$env:EVIDENCE/result.json"
+
+      - name: Upload variant evidence even when checks fail
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: perf-variant-${{ matrix.variant }}-${{ needs.resolve.outputs.sha7 }}
+          path: |
+            evidence/
+            !evidence/*.zip
+          retention-days: 14
+          if-no-files-found: error
+
+  comparison:
+    name: Compare portable variants
+    needs: [resolve, build]
+    if: ${{ always() && needs.resolve.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download variant results
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        continue-on-error: true
+        with:
+          pattern: perf-variant-*-${{ needs.resolve.outputs.sha7 }}
+          path: results
+
+      - name: Write comparison
+        env:
+          EXPECTED_SHA: ${{ needs.resolve.outputs.sha }}
+          MATRIX_JSON: ${{ needs.resolve.outputs.matrix }}
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          git init workflow-tools
+          git -C workflow-tools -c credential.helper= fetch --no-tags --depth=1 $env:PUBLIC_REPO $env:WORKFLOW_SHA
+          git -C workflow-tools show 'FETCH_HEAD:scripts/perf-variant-report.ps1' |
+            Set-Content -Encoding utf8 perf-variant-report.ps1
+          ./perf-variant-report.ps1 -Mode Comparison -Results results -Output COMPARISON.md
+
+      - name: Upload comparison
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: perf-comparison-${{ needs.resolve.outputs.sha7 }}
+          path: COMPARISON.md
+          retention-days: 14
+          if-no-files-found: error

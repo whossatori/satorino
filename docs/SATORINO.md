@@ -1455,3 +1455,9 @@ still requires a successful verification before uploading the image.
 Bash syntax and five simulated cases passed, including recovery,
 retry exhaustion, and immediate failure on a checksum error.
 A macOS runner build and real DMG verification are **NOT RUN**.
+
+## Perf CI variants
+
+The perf-ci experiment compares four Windows portable packages from one source
+SHA. The control uses RelWithDebInfo without LTO. The workflow records compiler
+commands, package sizes, tests and benchmarks for comparison on the same PC.
