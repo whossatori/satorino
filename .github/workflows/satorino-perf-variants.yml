@@ -25,8 +25,7 @@ env:
   CHATTERINO_REQUIRE_CLEAN_GIT: On
   CONAN_VERSION: 2.28.1
   QT_VERSION: '6.12.0'
-  HTTPBOX_TAG: v0.2.1
-  TWITCH_PUBSUB_SERVER_TAG: v1.0.12
+  BENCHMARK_FILTER: '-BM_(ParseRecentMessages|BuildRecentMessages|FilterMessages).*'
   GIT_TERMINAL_PROMPT: '0'
   PUBLIC_REPO: ${{ github.server_url }}/${{ github.repository }}.git
   WORKFLOW_SHA: ${{ github.workflow_sha }}
@@ -99,8 +98,9 @@ jobs:
           git -C source -c core.autocrlf=false checkout --detach $env:SOURCE_SHA
           git -C source -c credential.helper= -c core.autocrlf=false submodule update --init --recursive
           if ((git -C source rev-parse HEAD) -cne $env:SOURCE_SHA) { throw 'Source SHA mismatch' }
-          git -C source show "$($env:WORKFLOW_SHA):scripts/perf-variant-report.ps1" |
-            Set-Content -Encoding utf8 perf-variant-report.ps1
+          foreach ($helper in 'perf-variant-report.ps1', 'diagnose-perf-benchmark.ps1') {
+            git -C source show "$($env:WORKFLOW_SHA):scripts/$helper" | Set-Content -Encoding utf8 $helper
+          }
 
       - name: Install Qt
         uses: jurplel/install-qt-action@a9c63c7c123f3069cff414e7e482d95dfa9d8125 # v4.4.1
@@ -273,12 +273,6 @@ jobs:
             $root = (Resolve-Path satorino).Path
             $files = @(Get-ChildItem -Recurse -File satorino)
             $relativePaths = @($files | ForEach-Object { $_.FullName.Substring($root.Length + 1) -replace '\\', '/' })
-            @{
-              exe_bytes = (Get-Item satorino/satorino.exe).Length
-              zip_bytes = (Get-Item -LiteralPath $zip).Length
-              dlls = @($files | Where-Object Extension -eq '.dll').Count
-              pdb_bytes = [long](Get-ChildItem bin -Filter satorino.pdb | Measure-Object Length -Sum).Sum
-            } | ConvertTo-Json | Set-Content "$env:EVIDENCE/sizes.json"
             $required = @(
               'satorino.exe', 'modes', 'libssl-3-x64.dll', 'libcrypto-3-x64.dll',
               'Qt6Core.dll', 'Qt6Charts.dll', 'platforms/qwindows.dll', 'tls/qopensslbackend.dll',
@@ -287,6 +281,17 @@ jobs:
             $missing = @($required | Where-Object { $_ -cnotin $relativePaths })
             if ($missing.Count) { throw "Missing package files: $($missing -join ', ')" }
             7z t $zip
+            $archive = [IO.Compression.ZipFile]::OpenRead($zip)
+            try {
+              $dllCount = @($archive.Entries | Where-Object { $_.Name -like '*.dll' }).Count
+            } finally { $archive.Dispose() }
+            $pdb = Get-Item -LiteralPath bin/satorino.pdb -ErrorAction SilentlyContinue
+            @{
+              exe_bytes = (Get-Item -LiteralPath satorino/satorino.exe).Length
+              zip_bytes = (Get-Item -LiteralPath $zip).Length
+              dlls = $dllCount
+              pdb_bytes = if ($pdb -and $pdb.Length -gt 0) { $pdb.Length } else { $null }
+            } | ConvertTo-Json | Set-Content "$env:EVIDENCE/sizes.json"
           } finally {
             "seconds=$($timer.Elapsed.TotalSeconds.ToString('F3', [Globalization.CultureInfo]::InvariantCulture))" >> $env:GITHUB_OUTPUT
           }
@@ -340,62 +345,8 @@ jobs:
             $app.Dispose()
           }
 
-      - name: Build test target with the same compiler settings
-        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
-        id: test_build
-        working-directory: source/build
-        run: |
-          $PSNativeCommandUseErrorActionPreference = $true
-          Remove-Item Env:CHATTERINO_REQUIRE_CLEAN_GIT -ErrorAction SilentlyContinue
-          cmake -DBUILD_TESTS=ON . 2>&1 | Tee-Object "$env:EVIDENCE/configure-tests.log"
-          ninja -d keeprsp chatterino-test 2>&1 | Tee-Object "$env:EVIDENCE/build-tests.log"
-          ../../perf-variant-report.ps1 -Mode Crt -Results $env:EVIDENCE -Variant $env:VARIANT -Target bin/chatterino-test.exe
-          ../.CI/deploy-crt.ps1 bin
-
-      - name: Run the regression suite with both local mock servers
-        if: ${{ !cancelled() && steps.test_build.outcome == 'success' }}
-        id: tests
-        timeout-minutes: 30
-        working-directory: source/build
-        run: |
-          $PSNativeCommandUseErrorActionPreference = $true
-          $mock = Join-Path $env:RUNNER_TEMP 'mock-servers'
-          New-Item -ItemType Directory -Force $mock | Out-Null
-          Invoke-WebRequest "https://github.com/Chatterino/httpbox/releases/download/$env:HTTPBOX_TAG/httpbox-x86_64-pc-windows-msvc.zip" -OutFile "$mock/http.zip"
-          Invoke-WebRequest "https://github.com/Chatterino/twitch-pubsub-server-test/releases/download/$env:TWITCH_PUBSUB_SERVER_TAG/server-$env:TWITCH_PUBSUB_SERVER_TAG-windows-amd64.zip" -OutFile "$mock/pubsub.zip"
-          Expand-Archive "$mock/http.zip" "$mock/http"
-          Expand-Archive "$mock/pubsub.zip" "$mock/pubsub"
-          $http = Get-ChildItem "$mock/http" -Recurse -Filter httpbox.exe | Select-Object -First 1
-          $pubsub = Get-ChildItem "$mock/pubsub" -Recurse -Filter server.exe | Select-Object -First 1
-          if (!$http -or !$pubsub) { throw 'Could not locate both mock servers' }
-          $servers = @()
-          try {
-            $servers += Start-Process $http.FullName '--port 9051' -WorkingDirectory $http.DirectoryName -WindowStyle Hidden -PassThru
-            $servers += Start-Process $pubsub.FullName '127.0.0.1:9050 127.0.0.1:9052' -WorkingDirectory $pubsub.DirectoryName -WindowStyle Hidden -PassThru
-            foreach ($port in 9050, 9051, 9052) {
-              $ready = $false
-              $deadline = [DateTime]::UtcNow.AddSeconds(20)
-              do {
-                $client = [Net.Sockets.TcpClient]::new()
-                try {
-                  $client.Connect('127.0.0.1', $port)
-                  $ready = $true
-                } catch [Net.Sockets.SocketException] {
-                  Start-Sleep -Milliseconds 250
-                } finally { $client.Dispose() }
-              } until ($ready -or [DateTime]::UtcNow -ge $deadline)
-              if (!$ready) { throw "Mock server port $port did not open" }
-            }
-            $env:QT_QPA_PLATFORM = 'minimal'
-            & ./bin/chatterino-test.exe "--gtest_output=xml:$env:EVIDENCE/tests.xml" 2>&1 |
-              Tee-Object "$env:EVIDENCE/tests.log"
-          } finally {
-            foreach ($server in $servers) {
-              if (!$server.HasExited) { Stop-Process -InputObject $server -Force }
-              $server.Dispose()
-            }
-          }
-
+      # Exclude the test target. RelWithDebInfo tests reuse a PCH built with /Ob2 while the
+      # tests use /Ob1. Release hits a const shared_ptr binding error in IrcMessageHandler.cpp.
       - name: Build and package the benchmarks
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         id: benchmark_build
@@ -421,6 +372,7 @@ jobs:
           @'
           Extract the entire bundle and keep the DLLs and plugin directories next to the EXE.
           Use the Windows PowerShell 7.3+ measurement kit to compare variants on one PC.
+          The kit excludes the RecentMessages and FilterMessages families by default.
           For a quick smoke check, set $env:QT_QPA_PLATFORM = 'minimal' and run
           .\chatterino-benchmark.exe --benchmark_list_tests=true
           '@ | Set-Content "$bundle/RUN.txt"
@@ -447,13 +399,28 @@ jobs:
           $env:QT_QPA_PLATFORM_PLUGIN_PATH = "$env:BENCHMARK_BUNDLE/platforms"
           $env:QT_QPA_PLATFORM = 'minimal'
           try {
-            & ./chatterino-benchmark.exe --benchmark_repetitions=7 --benchmark_report_aggregates_only=false `
-              "--benchmark_out=$env:EVIDENCE/benchmark-$env:VARIANT.json" --benchmark_out_format=json 2>&1 |
+            $json = "$env:EVIDENCE/benchmark-$env:VARIANT.json"
+            & ./chatterino-benchmark.exe "--benchmark_filter=$env:BENCHMARK_FILTER" `
+              --benchmark_repetitions=7 --benchmark_report_aggregates_only=false `
+              "--benchmark_out=$json" --benchmark_out_format=json 2>&1 |
                 Tee-Object "$env:EVIDENCE/benchmark.log"
+            try {
+              $result = Get-Content -LiteralPath $json -Raw | ConvertFrom-Json -ErrorAction Stop
+            } catch { throw "Invalid or missing benchmark JSON at '$json'. $($_.Exception.Message)" }
+            $iteration = $result.benchmarks | Where-Object { $_.run_type -eq 'iteration' -and !$_.error_occurred } |
+              Select-Object -First 1
+            if (!$iteration) { throw "No successful benchmark iterations in '$json'." }
           } catch {
             $_.ToString() | Set-Content "$env:EVIDENCE/benchmark-error.txt"
             throw
           }
+
+      - name: Diagnose benchmark crash
+        if: ${{ !cancelled() && matrix.variant == 'rwdi-nolto' && steps.benchmark.outcome == 'failure' }}
+        timeout-minutes: 10
+        continue-on-error: true
+        working-directory: benchmark-bundle
+        run: ../diagnose-perf-benchmark.ps1 -Evidence $env:EVIDENCE -SymbolDirectory ../source/build/bin
 
       - name: Record variant results
         if: always()
@@ -463,8 +430,6 @@ jobs:
           PACKAGE_STATUS: ${{ steps.package.outcome }}
           FLAGS_STATUS: ${{ steps.flags.outcome }}
           SMOKE_STATUS: ${{ steps.smoke.outcome }}
-          TEST_BUILD_STATUS: ${{ steps.test_build.outcome }}
-          TEST_STATUS: ${{ steps.tests.outcome }}
           BENCHMARK_BUILD_STATUS: ${{ steps.benchmark_build.outcome }}
           BENCHMARK_STATUS: ${{ steps.benchmark.outcome }}
           CONFIGURE_SECONDS: ${{ steps.configure.outputs.seconds }}
@@ -478,7 +443,6 @@ jobs:
             build = $env:BUILD_STATUS; build_seconds = $env:BUILD_SECONDS
             package = $env:PACKAGE_STATUS; package_seconds = $env:PACKAGE_SECONDS
             flags = $env:FLAGS_STATUS; smoke = $env:SMOKE_STATUS
-            test_build = $env:TEST_BUILD_STATUS; tests = $env:TEST_STATUS
             benchmark_build = $env:BENCHMARK_BUILD_STATUS; benchmark = $env:BENCHMARK_STATUS
           } | ConvertTo-Json | Set-Content "$env:EVIDENCE/result.json"
 

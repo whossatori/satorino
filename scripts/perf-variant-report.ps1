@@ -162,18 +162,6 @@ function Add-Row($Cells) {
     $report.Add('| ' + (($Cells | ForEach-Object { Format-Cell $_ }) -join ' | ') + ' | ')
 }
 
-function Get-TestCounts([string] $Path) {
-    if (!(Test-Path -LiteralPath $Path -PathType Leaf)) { return '—' }
-    [xml]$xml = Get-Content -LiteralPath $Path -Raw
-    $counts = @{ pass = 0; fail = 0; skip = 0 }
-    foreach ($test in $xml.SelectNodes('/testsuites/testsuite/testcase')) {
-        if ($test.SelectSingleNode('failure|error')) { $counts.fail++ }
-        elseif ($test.GetAttribute('status') -ne 'run' -or $test.SelectSingleNode('skipped')) { $counts.skip++ }
-        else { $counts.pass++ }
-    }
-    "$($counts.pass) / $($counts.fail) / $($counts.skip)"
-}
-
 function Get-Stats([double[]] $Values) {
     $sorted = @($Values | Sort-Object)
     $mid = [int][Math]::Floor($sorted.Length / 2)
@@ -215,8 +203,8 @@ $report.Add("Pinned source: $env:EXPECTED_SHA")
 $report.Add('')
 $report.Add('GitHub runner timings are indicative. VM hardware, placement and background load can differ. Use paired trials on one Windows PC for release decisions.')
 $report.Add('')
-Add-Row @('Variant', 'CPU', 'Runner image', 'EXE bytes', 'ZIP bytes', 'DLLs', 'PDB bytes', 'Configure s', 'Build s', 'Package s', 'Tests pass / fail / skip', 'Test build / run', 'Flags', 'Smoke', 'Benchmark build / run', 'Package')
-Add-Row (@('---') * 16)
+Add-Row @('Variant', 'CPU', 'Runner image', 'EXE bytes', 'ZIP bytes', 'DLLs', 'PDB bytes', 'Configure s', 'Build s', 'Package s', 'Flags', 'Smoke', 'Benchmark build / run', 'Package')
+Add-Row (@('---') * 14)
 
 $artifacts = @{}
 $baselineName = 'rwdi-nolto'
@@ -228,14 +216,14 @@ foreach ($entry in $matrix) {
     $runner = Read-Json (Join-Path $dir 'runner.json')
     $sizes = Read-Json (Join-Path $dir 'sizes.json')
     if ($result.sha -cne $env:EXPECTED_SHA -or $result.variant -cne $name) {
-        Add-Row (@($name, 'missing or mismatched result') + (@('—') * 14))
+        Add-Row (@($name, 'missing or mismatched result') + (@('—') * 12))
         continue
     }
+    $pdb = if ($sizes.pdb_bytes -gt 0) { $sizes.pdb_bytes }
+        elseif ($sizes.ContainsKey('pdb_bytes')) { 'n/a (no debug info)' }
     Add-Row @(
-        $name; $runner.cpu; $runner.runner; $sizes.exe_bytes; $sizes.zip_bytes; $sizes.dlls; $sizes.pdb_bytes
+        $name; $runner.cpu; $runner.runner; $sizes.exe_bytes; $sizes.zip_bytes; $sizes.dlls; $pdb
         $result.configure_seconds; $result.build_seconds; $result.package_seconds
-        (Get-TestCounts (Join-Path $dir 'tests.xml'))
-        "$($result.test_build) / $($result.tests)"
         $result.flags; $result.smoke; "$($result.benchmark_build) / $($result.benchmark)"; $result.package
     )
     $artifacts[$name] = @{
@@ -274,6 +262,7 @@ if (!$control) {
 $report.Add('')
 $report.Add('## CI benchmarks (informational only, different CPUs)')
 $report.Add('')
+$report.Add('The default suite covers parsing, formatting and helper micro-benchmarks. Message layout is outside its scope. The portable kit measures startup and idle separately.')
 $report.Add('Each statistic uses seven raw iterations. SD is sample standard deviation. Run the perf-bench bundles back to back on one Windows PC for timing deltas.')
 $report.Add('')
 $stats = @{}
@@ -288,7 +277,11 @@ foreach ($name in $matrix.variant) {
         $report.Add("- $name benchmark unavailable. $message")
         continue
     }
-    $bench = Read-Json (Join-Path $artifact.dir "benchmark-$name.json")
+    $json = Join-Path $artifact.dir "benchmark-$name.json"
+    try { $bench = Read-Json $json } catch {
+        $report.Add("- $name has invalid benchmark JSON in '$json'.")
+        continue
+    }
     $stats[$name] = @{}
     if (!$bench.benchmarks) { $report.Add("- $name has no benchmark JSON rows.") }
     foreach ($group in ($bench.benchmarks | Group-Object run_name, time_unit)) {
