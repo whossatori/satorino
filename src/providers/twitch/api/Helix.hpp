@@ -372,12 +372,18 @@ struct HelixChannelEmote {
     const QString setID;
     const QString ownerID;
 
+    // Display metadata is optional in the account response.
+    const QJsonArray formats;
+    const QString tier;
+
     explicit HelixChannelEmote(const QJsonObject &jsonObject)
         : id(jsonObject["id"].toString())
         , name(jsonObject["name"].toString())
         , type(jsonObject["emote_type"].toString())
         , setID(jsonObject["emote_set_id"].toString())
         , ownerID(jsonObject["owner_id"].toString())
+        , formats(jsonObject["format"].toArray())
+        , tier(jsonObject["tier"].toString())
     {
     }
 };

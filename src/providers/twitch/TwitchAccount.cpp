@@ -509,6 +509,7 @@ void TwitchAccount::reloadEmotes(void *caller)
                                     .isBits = meta.isBits,
                                     .isSubLike = meta.isSubLike,
                                     .satorinoPopupCategories = {},
+                                    .satorinoPopupMetadata = {},
                                 })
                       .first;
         }
@@ -517,6 +518,11 @@ void TwitchAccount::reloadEmotes(void *caller)
         {
             set->second.satorinoPopupCategories.emplace(
                 emotePtr->name, satorino::twitchPopupEmoteCategory(emote.type));
+        }
+        else if (!meta.isBits)
+        {
+            set->second.satorinoPopupMetadata.emplace(
+                emotePtr->name, twitchPopupEmoteMetadata(emote));
         }
         set->second.emotes.emplace(emotePtr->name, std::move(emotePtr));
     };

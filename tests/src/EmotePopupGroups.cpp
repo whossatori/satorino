@@ -7,6 +7,7 @@
 #include "Test.hpp"
 
 #include <QString>
+#include <QStringList>
 #include <QStringView>
 
 #include <algorithm>
@@ -199,4 +200,99 @@ TEST(EmotePopupGroups, SevenTvZeroWidthFirst)
     EXPECT_EQ(sevenTvPopupEmoteLabels()[1], u"Emotes"_s);
     EXPECT_EQ(sevenTvPopupEmoteGroup(true), 0U);
     EXPECT_EQ(sevenTvPopupEmoteGroup(false), 1U);
+}
+
+TEST(EmotePopupGroups, TwitchSubscriptionMetadataUsesExplicitHelixValues)
+{
+    using Format = TwitchPopupEmoteFormat;
+    using Tier = TwitchPopupSubscriptionTier;
+    EXPECT_EQ(twitchPopupEmoteFormat(QJsonArray{u"static"_s}), Format::Static);
+    EXPECT_EQ(twitchPopupEmoteFormat(QJsonArray{u"animated"_s}), Format::Animated);
+    EXPECT_EQ(twitchPopupEmoteFormat(QJsonArray{u"static"_s, u"animated"_s}),
+              Format::Animated);
+    EXPECT_EQ(twitchPopupEmoteFormat(QJsonArray{}), Format::Unknown);
+    EXPECT_EQ(twitchPopupEmoteFormat(QJsonArray{42, u"new-format"_s}),
+              Format::Unknown);
+    EXPECT_EQ(twitchPopupSubscriptionTier(u"subscriptions", u"1000"), Tier::Tier1);
+    EXPECT_EQ(twitchPopupSubscriptionTier(u"subscriptions", u"2000"), Tier::Tier2);
+    EXPECT_EQ(twitchPopupSubscriptionTier(u"subscriptions", u"3000"), Tier::Tier3);
+    EXPECT_EQ(twitchPopupSubscriptionTier(u"subscriptions", u""), Tier::Unknown);
+    EXPECT_EQ(twitchPopupSubscriptionTier(u"subscriptions", u"9999"), Tier::Unknown);
+    EXPECT_EQ(twitchPopupSubscriptionTier(u"follower", u"2000"), Tier::Unknown);
+    EXPECT_EQ(twitchPopupSubscriptionTier(u"bitstier", u"3000"), Tier::Unknown);
+}
+
+TEST(EmotePopupGroups, TwitchSubscriptionGroupsKeepTierFormatAndSearchOrder)
+{
+    using Format = TwitchPopupEmoteFormat;
+    using Tier = TwitchPopupSubscriptionTier;
+    struct SubEntry {
+        QString name;
+        Tier tier;
+        Format format;
+        QString tag;
+    };
+    const std::vector<SubEntry> emotes{
+        {u"Alpha"_s, Tier::Tier3, Format::Static, u"wave"_s},
+        {u"Bravo"_s, Tier::Tier1, Format::Static, u"wave"_s},
+        {u"Charlie"_s, Tier::Tier1, Format::Animated, u"wave"_s},
+        {u"Delta"_s, Tier::Tier2, Format::Animated, u"other"_s},
+        {u"Echo"_s, Tier::Tier2, Format::Static, u"other"_s},
+        {u"Foxtrot"_s, Tier::Tier1, Format::Animated, u"wave"_s},
+        {u"Golf"_s, Tier::Tier3, Format::Animated, u"other"_s},
+        {u"Hotel"_s, Tier::Unknown, Format::Animated, u"other"_s},
+        {u"India"_s, Tier::Unknown, Format::Static, u"other"_s},
+        {u"Juliet"_s, Tier::Tier2, Format::Unknown, u"other"_s},
+        {u"Kilo"_s, Tier::Unknown, Format::Unknown, u"other"_s},
+    };
+    const auto classify = [](const SubEntry &emote) {
+        return twitchPopupSubscriberGroup(emote.tier, emote.format);
+    };
+    const auto &labels = twitchPopupSubscriberLabels();
+    const auto allGroups =
+        groupEmotePopup(emotes, labels, classify, [](const SubEntry &) {
+            return true;
+        });
+
+    QStringList titles;
+    for (const auto &group : allGroups)
+    {
+        titles.push_back(group.title);
+    }
+    EXPECT_EQ(titles, (QStringList{
+                          u"Tier 1 · Animated"_s, u"Tier 1 · Static"_s,
+                          u"Tier 2 · Animated"_s, u"Tier 2 · Static"_s,
+                          u"Tier 2 · Other emotes"_s, u"Tier 3 · Animated"_s,
+                          u"Tier 3 · Static"_s, u"Animated"_s, u"Static"_s,
+                          u"Other emotes"_s,
+                      }));
+
+    const auto filtered =
+        groupEmotePopup(emotes, labels, classify, [](const SubEntry &emote) {
+            return emote.name.contains(u"o", Qt::CaseInsensitive) &&
+                   emote.tag == u"wave";
+        });
+    ASSERT_EQ(filtered.size(), 2U);
+    EXPECT_EQ(filtered[0].title, u"Tier 1 · Animated"_s);
+    ASSERT_EQ(filtered[0].emotes.size(), 1U);
+    EXPECT_EQ(filtered[0].emotes.front().name, u"Foxtrot"_s);
+    EXPECT_EQ(filtered[1].title, u"Tier 1 · Static"_s);
+    EXPECT_EQ(filtered[1].emotes.front().name, u"Bravo"_s);
+
+    ASSERT_FALSE(allGroups.empty());
+    ASSERT_EQ(allGroups[0].emotes.size(), 2U);
+    EXPECT_EQ(allGroups[0].emotes[0].name, u"Charlie"_s);
+    EXPECT_EQ(allGroups[0].emotes[1].name, u"Foxtrot"_s);
+
+    EXPECT_TRUE(groupEmotePopup(emotes, labels, classify, [](const SubEntry &) {
+                    return false;
+                }).empty());
+}
+
+TEST(EmotePopupGroups, TwitchBitsBypassSubscriberSubsections)
+{
+    using Section = TwitchPopupEmoteSection;
+    EXPECT_EQ(twitchPopupEmoteSection(true, true), Section::Bits);
+    EXPECT_EQ(twitchPopupEmoteSection(true, false), Section::Subscriber);
+    EXPECT_EQ(twitchPopupEmoteSection(false, false), Section::Global);
 }

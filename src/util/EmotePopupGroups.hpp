@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <QJsonArray>
 #include <QString>
 #include <QStringView>
 
@@ -27,6 +28,33 @@ enum class TwitchPopupEmoteCategory : std::size_t {
 
 TwitchPopupEmoteCategory twitchPopupEmoteCategory(QStringView type);
 const std::array<QString, 3> &twitchPopupEmoteLabels();
+
+enum class TwitchPopupEmoteFormat : std::size_t {
+    Animated,
+    Static,
+    Unknown,
+};
+
+enum class TwitchPopupSubscriptionTier : std::size_t {
+    Tier1,
+    Tier2,
+    Tier3,
+    Unknown,
+};
+
+enum class TwitchPopupEmoteSection {
+    Global,
+    Subscriber,
+    Bits,
+};
+
+TwitchPopupEmoteFormat twitchPopupEmoteFormat(const QJsonArray &formats);
+TwitchPopupSubscriptionTier twitchPopupSubscriptionTier(QStringView type,
+                                                          QStringView tier);
+TwitchPopupEmoteSection twitchPopupEmoteSection(bool isSubLike, bool isBits);
+const std::array<QString, 12> &twitchPopupSubscriberLabels();
+std::size_t twitchPopupSubscriberGroup(TwitchPopupSubscriptionTier tier,
+                                       TwitchPopupEmoteFormat format);
 
 // satorino: popup-only stable partition; no widgets, sorting or source mutation.
 template <typename T>
