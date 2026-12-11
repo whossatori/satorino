@@ -32,10 +32,29 @@ steps = {step.get('id'): step for step in wf['jobs']['build']['steps'] if 'id' i
 unsets = [name for name, step in steps.items() if 'Remove-Item Env:CHATTERINO_REQUIRE_CLEAN_GIT' in step.get('run', '')]
 assert unsets == ['benchmark_build']
 assert 'test_build' not in steps and 'tests' not in steps
+benchmark_build = steps['benchmark_build']['run']
+configure = next(line.split('|', 1)[0].split() for line in benchmark_build.splitlines()
+                 if line.lstrip().startswith('cmake '))
+assert configure[:4] == ['cmake', '-DBUILD_TESTS=ON', '-DBUILD_BENCHMARKS=ON', '.']
+ninja_commands = [line.split('|', 1)[0].split() for line in benchmark_build.splitlines()
+                  if line.lstrip().startswith('ninja ')]
+assert ninja_commands == [
+    ['ninja', '-t', 'targets', 'all'],
+    ['ninja', '-n', '-d', 'explain', 'chatterino-benchmark', '2>&1'],
+    ['ninja', '-d', 'keeprsp', 'chatterino-benchmark', '2>&1'],
+]
+assert 'chatterino-test' not in benchmark_build
 assert 'chatterino-test' not in wf_path.read_text(encoding='utf8')
 diagnostic = next(step for step in wf['jobs']['build']['steps'] if step['name'] == 'Diagnose benchmark crash')
 assert "matrix.variant == 'rwdi-nolto'" in diagnostic['if']
 assert "steps.benchmark.outcome == 'failure'" in diagnostic['if']
+assert steps['benchmark']['continue-on-error'] == 'true'
+assert '-Evidence $env:EVIDENCE' in diagnostic['run']
+build_steps = wf['jobs']['build']['steps']
+upload = next(step for step in build_steps if step['name'] == 'Upload variant evidence even when checks fail')
+assert build_steps.index(diagnostic) < build_steps.index(upload)
+assert upload['if'] == 'always()'
+assert upload['with']['path'].splitlines() == ['evidence/', '!evidence/*.zip']
 benchmark_filter = '-BM_(ParseRecentMessages|BuildRecentMessages|FilterMessages).*'
 assert wf['env']['BENCHMARK_FILTER'] == benchmark_filter
 assert '--benchmark_filter=$env:BENCHMARK_FILTER' in steps['benchmark']['run']

@@ -359,7 +359,10 @@ jobs:
             -b missing --output-folder=. -o with_openssl3=True -o with_benchmark=True --format=json `
             --out-file="$env:EVIDENCE/conan-benchmark-graph.json" 2>&1 |
               Tee-Object "$env:EVIDENCE/conan-benchmark.log"
-          cmake -DBUILD_BENCHMARKS=ON . 2>&1 | Tee-Object "$env:EVIDENCE/configure-benchmark.log"
+          # BUILD_TESTS defines gmock, which supplies the include paths used by the benchmark mocks.
+          cmake -DBUILD_TESTS=ON -DBUILD_BENCHMARKS=ON . 2>&1 | Tee-Object "$env:EVIDENCE/configure-benchmark.log"
+          ninja -t targets all | Set-Content "$env:EVIDENCE/benchmark-targets.txt"
+          ninja -n -d explain chatterino-benchmark 2>&1 | Set-Content "$env:EVIDENCE/benchmark-build-plan.txt"
           ninja -d keeprsp chatterino-benchmark 2>&1 | Tee-Object "$env:EVIDENCE/build-benchmark.log"
           ../../perf-variant-report.ps1 -Mode Crt -Results $env:EVIDENCE -Variant $env:VARIANT -Target bin/chatterino-benchmark.exe
           $bundle = (New-Item -ItemType Directory -Path $env:BENCHMARK_BUNDLE).FullName
