@@ -13,8 +13,7 @@ namespace chatterino::potat::detail {
 namespace {
 
 constexpr qint64 COALESCE_MS = 250;
-// The public /help response reported X-RateLimit-Limit: 60. Leave
-// headroom while using single-user requests until the batch API is confirmed.
+// Keep the existing client pacing while the API's rate accounting is unspecified.
 constexpr qint64 REQUEST_SPACING_MS = 1250;
 constexpr qint64 MAX_BACKOFF_MS = 600000;
 
@@ -57,21 +56,22 @@ std::optional<qint64> retryAfterMs(const QByteArray &header,
     return std::max(qint64{0}, utcNow.msecsTo(time));
 }
 
-void RequestQueue::enqueue(const QString &login, bool useEtag, qint64 now)
+void RequestQueue::enqueue(Lookup lookup, qint64 now)
 {
-    const auto it = this->pending_.find(login);
+    const auto it = this->pending_.find(lookup.login);
     if (it != this->pending_.end())
     {
         // A pending unconditional validation must stay unconditional.
-        *it = *it && useEtag;
+        it->useEtag = it->useEtag && lookup.useEtag;
+        it->allowBatch = it->allowBatch && lookup.allowBatch;
         return;
     }
     if (this->order_.empty())
     {
         this->coalescedAt_ = deadline(now, COALESCE_MS);
     }
-    this->pending_.insert(login, useEtag);
-    this->order_.push_back(login);
+    this->order_.push_back(lookup.login);
+    this->pending_.insert(this->order_.back(), std::move(lookup));
 }
 
 bool RequestQueue::contains(const QString &login) const
@@ -90,18 +90,26 @@ std::optional<qint64> RequestQueue::waitMs(qint64 now) const
     return std::max(qint64{0}, ready - now);
 }
 
-std::optional<Lookup> RequestQueue::take(qint64 now)
+std::vector<Lookup> RequestQueue::take(qint64 now)
 {
     if (this->waitMs(now) != 0)
     {
-        return std::nullopt;
+        return {};
     }
-    auto login = this->order_.front();
-    this->order_.pop_front();
-    const auto useEtag = this->pending_.take(login);
+
+    std::vector<Lookup> lookups;
+    do
+    {
+        lookups.push_back(this->pending_.take(this->order_.front()));
+        this->order_.pop_front();
+    } while (!lookups.front().login.isEmpty() && lookups.front().allowBatch &&
+             lookups.size() < MAX_USERS_PER_REQUEST && !this->order_.empty() &&
+             !this->order_.front().isEmpty() &&
+             this->pending_.constFind(this->order_.front())->allowBatch);
+
     this->inFlight_ = true;
     this->nextStart_ = deadline(now, REQUEST_SPACING_MS);
-    return Lookup{std::move(login), useEtag};
+    return lookups;
 }
 
 void RequestQueue::finish()

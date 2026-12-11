@@ -8,14 +8,20 @@
 #include <QHash>
 #include <QString>
 
+#include <cstddef>
 #include <deque>
 #include <optional>
+#include <vector>
 
 namespace chatterino::potat::detail {
+
+// The published endpoint supports lists but gives no maximum.
+inline constexpr std::size_t MAX_USERS_PER_REQUEST = 16;
 
 struct Lookup {
     QString login;  // Empty for the shared command catalog.
     bool useEtag = true;
+    bool allowBatch = true;
 };
 
 std::optional<qint64> retryAfterMs(const QByteArray &header,
@@ -24,10 +30,10 @@ std::optional<qint64> retryAfterMs(const QByteArray &header,
 class RequestQueue
 {
 public:
-    void enqueue(const QString &login, bool useEtag, qint64 now);
+    void enqueue(Lookup lookup, qint64 now);
     bool contains(const QString &login) const;
     std::optional<qint64> waitMs(qint64 now) const;
-    std::optional<Lookup> take(qint64 now);
+    std::vector<Lookup> take(qint64 now);
     void finish();
 
     // Returns true for responses requiring a host-wide pause.
@@ -37,7 +43,7 @@ public:
 
 private:
     std::deque<QString> order_;
-    QHash<QString, bool> pending_;
+    QHash<QString, Lookup> pending_;
     qint64 coalescedAt_ = 0;
     qint64 nextStart_ = 0;
     qint64 pausedUntil_ = 0;

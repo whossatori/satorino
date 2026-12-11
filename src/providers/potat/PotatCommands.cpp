@@ -15,14 +15,14 @@
 #include <QJsonObject>
 #include <QRegularExpression>
 #include <QSaveFile>
+#include <QSet>
 #include <QTimer>
-#include <QUrl>
 
 #include <algorithm>
 #include <array>
 #include <limits>
-#include <utility>
 #include <unordered_set>
+#include <utility>
 
 namespace chatterino {
 
@@ -43,6 +43,8 @@ constexpr auto CACHE_FILE = "potat-command-catalog.json";
 constexpr auto META_FILE = "potat-command-catalog.meta.json";
 constexpr qsizetype MAX_PAYLOAD_SIZE = 2 * 1024 * 1024;
 constexpr qsizetype MAX_CHANNEL_PAYLOAD_SIZE = 1024 * 1024;
+constexpr qsizetype MAX_BATCH_PAYLOAD_SIZE =
+    potat::detail::MAX_USERS_PER_REQUEST * MAX_CHANNEL_PAYLOAD_SIZE;
 constexpr qsizetype MAX_METADATA_SIZE = 4096;
 constexpr qsizetype MAX_CHANNEL_COMMANDS = 200;
 constexpr qsizetype MAX_PREFIXES = 8;
@@ -589,48 +591,148 @@ std::vector<PotatCommand> parseCommands(const QByteArray &payload)
     return commands;
 }
 
+static PotatChannelRecord channelRecord(const QJsonObject &channel)
+{
+    PotatChannelRecord record;
+    // Prefer the explicit bot state used by the existing API integration.
+    const auto state = channel.value(QStringLiteral("state"));
+    record.joined = state.isString()
+                        ? state.toString() == QStringLiteral("JOINED")
+                        : channel.value(QStringLiteral("isChannel")).toBool();
+    if (record.joined)
+    {
+        const auto settings =
+            channel.value(QStringLiteral("settings")).toObject();
+        auto prefix = settings.value(QStringLiteral("prefix"));
+        if (prefix.isUndefined())
+        {
+            prefix = channel.value(QStringLiteral("prefix"));
+        }
+        record.prefixes = readPrefixes(prefix);
+        readCustomCommands(record,
+                           channel.value(QStringLiteral("commands")).toArray());
+    }
+    return record;
+}
+
 std::optional<PotatChannelRecord> parseChannel(const QByteArray &payload)
 {
     if (payload.isEmpty() || payload.size() > MAX_CHANNEL_PAYLOAD_SIZE)
     {
         return std::nullopt;
     }
-    QJsonParseError error;
-    const auto document = QJsonDocument::fromJson(payload, &error);
-    if (error.error != QJsonParseError::NoError || !document.isObject())
-    {
-        return std::nullopt;
-    }
+    const auto document = QJsonDocument::fromJson(payload);
     const auto data = document.object().value(QStringLiteral("data"));
     if (!data.isArray())
     {
         return std::nullopt;
     }
 
-    PotatChannelRecord record;
-    if (data.toArray().isEmpty())
+    const auto items = data.toArray();
+    if (items.isEmpty())
     {
-        return record;
+        return PotatChannelRecord{};
     }
-    const auto channel =
-        data.toArray().at(0).toObject().value(QStringLiteral("channel"));
-    if (!channel.isObject())
+    return channelRecord(
+        items.first().toObject().value(QStringLiteral("channel")).toObject());
+}
+
+static bool validChannelFields(const QJsonObject &channel)
+{
+    const auto state = channel.value(QStringLiteral("state"));
+    const auto isChannel = channel.value(QStringLiteral("isChannel"));
+    const auto hasState = state.toString() == QStringLiteral("JOINED") ||
+                          state.toString() == QStringLiteral("PARTED");
+    if ((!isChannel.isUndefined() && !isChannel.isBool()) ||
+        (!hasState && !(state.isUndefined() && isChannel.isBool())))
     {
-        return record;
+        return false;
     }
-    const auto object = channel.toObject();
-    if (object.value(QStringLiteral("state")).toString() !=
-        QStringLiteral("JOINED"))
+
+    const auto prefix = channel.value(QStringLiteral("prefix"));
+    const auto settings = channel.value(QStringLiteral("settings"));
+    const auto commands = channel.value(QStringLiteral("commands"));
+    if ((!prefix.isUndefined() && !prefix.isString()) ||
+        (!settings.isUndefined() && !settings.isObject()) ||
+        (!commands.isUndefined() && !commands.isArray()))
     {
-        return record;
+        return false;
     }
-    record.joined = true;
-    record.prefixes = readPrefixes(object.value(QStringLiteral("settings"))
-                                       .toObject()
-                                       .value(QStringLiteral("prefix")));
-    readCustomCommands(record,
-                       object.value(QStringLiteral("commands")).toArray());
-    return record;
+
+    const auto legacyPrefix =
+        settings.toObject().value(QStringLiteral("prefix"));
+    if (!legacyPrefix.isArray())
+    {
+        return legacyPrefix.isUndefined() || legacyPrefix.isString();
+    }
+    const auto prefixes = legacyPrefix.toArray();
+    return std::ranges::all_of(prefixes, [](const QJsonValue &value) {
+        return value.isString();
+    });
+}
+
+QHash<QString, ChannelResponseRecord> parseChannelResponse(
+    const QByteArray &payload, const QStringList &logins)
+{
+    const bool single = logins.size() == 1;
+    if (payload.isEmpty() ||
+        payload.size() > (single ? MAX_CHANNEL_PAYLOAD_SIZE
+                                 : MAX_BATCH_PAYLOAD_SIZE))
+    {
+        return {};
+    }
+
+    const auto envelope = QJsonDocument::fromJson(payload).object();
+    const auto status = envelope.value(QStringLiteral("statusCode"));
+    if (!status.isUndefined() && status.toInt() != 200)
+    {
+        return {};
+    }
+    const auto items = envelope.value(QStringLiteral("data")).toArray();
+    const QSet<QString> requested(logins.begin(), logins.end());
+    QSet<QString> seen;
+    QHash<QString, ChannelResponseRecord> records;
+    for (const auto &item : items)
+    {
+        const auto entry = item.toObject();
+        const auto user = entry.value(QStringLiteral("user")).toObject();
+        const auto login =
+            user.value(QStringLiteral("username")).toString().toLower();
+        const auto platform = user.value(QStringLiteral("platform"));
+        if (!requested.contains(login) ||
+            (!platform.isUndefined() &&
+             platform.toString().compare(QStringLiteral("twitch"),
+                                         Qt::CaseInsensitive) != 0))
+        {
+            continue;
+        }
+        if (seen.contains(login))
+        {
+            // An ambiguous login must not replace a cached channel.
+            records.remove(login);
+            continue;
+        }
+        seen.insert(login);
+
+        const auto channel = entry.value(QStringLiteral("channel")).toObject();
+        if (!validChannelFields(channel))
+        {
+            continue;
+        }
+
+        const bool original = single && items.size() == 1;
+        auto recordPayload = original
+                                 ? payload
+                                 : QJsonDocument(QJsonObject{
+                                       {QStringLiteral("data"), QJsonArray{entry}},
+                                   }).toJson(QJsonDocument::Compact);
+        if (recordPayload.size() <= MAX_CHANNEL_PAYLOAD_SIZE)
+        {
+            records.insert(login, {channelRecord(channel),
+                                   std::move(recordPayload), original});
+        }
+    }
+    return records;
 }
 
 QJsonObject channelMetadata(const QString &login, const QString &etag,
@@ -695,34 +797,28 @@ void PotatCommands::pumpRequests()
     }
 
     this->requestTimer_.stop();
-    const auto lookup = this->requestQueue_.take(now);
-    if (lookup->login.isEmpty())
+    const auto lookups = this->requestQueue_.take(now);
+    if (lookups.front().login.isEmpty())
     {
-        this->requestCatalog(lookup->useEtag);
+        this->requestCatalog(lookups.front().useEtag);
     }
     else
     {
-        this->requestChannel(lookup->login, lookup->useEtag);
+        this->requestChannels(lookups);
     }
 }
 
-bool PotatCommands::handleThrottle(const NetworkResult &result,
-                                   const QString &login, int attempts)
+bool PotatCommands::pauseOnThrottle(const NetworkResult &result)
 {
-    const auto now = this->requestClock_.elapsed();
-    if (!this->requestQueue_.throttle(result.status().value_or(0),
-                                      result.retryAfter(), now,
-                                      QDateTime::currentDateTimeUtc()))
+    if (!this->requestQueue_.throttle(
+            result.status().value_or(0), result.retryAfter(),
+            this->requestClock_.elapsed(), QDateTime::currentDateTimeUtc()))
     {
         return false;
     }
 
     qCWarning(chatterinoApp) << "[Potat] Pausing API requests after HTTP"
                              << result.status().value_or(0);
-    if (attempts < MAX_ATTEMPTS)
-    {
-        this->requestQueue_.enqueue(login, true, now);
-    }
     return true;
 }
 
@@ -740,7 +836,7 @@ void PotatCommands::ensureLoaded()
     {
         return;
     }
-    this->requestQueue_.enqueue({}, true, this->requestClock_.elapsed());
+    this->requestQueue_.enqueue({{}}, this->requestClock_.elapsed());
     this->pumpRequests();
 }
 
@@ -793,9 +889,20 @@ void PotatCommands::requestCatalog(bool useEtag)
     {
         request = std::move(request).header("If-None-Match", this->etag_);
     }
+    const auto throttled = [this](const NetworkResult &result) {
+        if (!this->pauseOnThrottle(result))
+        {
+            return false;
+        }
+        if (this->requestAttempts_ < MAX_ATTEMPTS)
+        {
+            this->requestQueue_.enqueue({{}}, this->requestClock_.elapsed());
+        }
+        return true;
+    };
     std::move(request)
-        .onSuccess([this](const NetworkResult &result) {
-            if (this->handleThrottle(result, {}, this->requestAttempts_))
+        .onSuccess([this, throttled](const NetworkResult &result) {
+            if (throttled(result))
             {
                 return;
             }
@@ -828,8 +935,8 @@ void PotatCommands::requestCatalog(bool useEtag)
                 this->saveMetadata();
             }
         })
-        .onError([this](const NetworkResult &result) {
-            if (this->handleThrottle(result, {}, this->requestAttempts_))
+        .onError([this, throttled](const NetworkResult &result) {
+            if (throttled(result))
             {
                 return;
             }
@@ -843,7 +950,7 @@ void PotatCommands::requestCatalog(bool useEtag)
             if (std::exchange(this->retryWithoutEtag_, false) &&
                 this->requestAttempts_ < MAX_ATTEMPTS)
             {
-                this->requestQueue_.enqueue({}, false,
+                this->requestQueue_.enqueue({{}, false},
                                             this->requestClock_.elapsed());
             }
             this->requestQueue_.finish();
@@ -921,7 +1028,8 @@ void PotatCommands::ensureChannel(const QString &channelLogin)
     {
         return;
     }
-    this->requestQueue_.enqueue(login, true, this->requestClock_.elapsed());
+    this->requestQueue_.enqueue({login, true, !state->retryIndividually},
+                                this->requestClock_.elapsed());
     this->pumpRequests();
 }
 
@@ -1040,88 +1148,129 @@ void PotatCommands::loadChannelCache(const QString &login)
     state->ready = true;
 }
 
-void PotatCommands::requestChannel(const QString &login, bool useEtag)
+void PotatCommands::requestChannels(
+    const std::vector<potat::detail::Lookup> &lookups)
 {
-    auto *state = this->channelState(login);
-    state->requestInFlight = true;
-    ++state->requestAttempts;
+    QStringList logins;
+    for (const auto &lookup : lookups)
+    {
+        auto *state = this->channelState(lookup.login);
+        state->requestInFlight = true;
+        ++state->requestAttempts;
+        logins.append(lookup.login);
+    }
 
-    // Potat user lookup adapter. Dispatch one login until the multi-user
-    // request, result mapping and validator contract are confirmed.
-    auto request =
-        NetworkRequest(QString::fromLatin1(USERS_URL) +
-                       QString::fromUtf8(QUrl::toPercentEncoding(login)))
-            .header("Accept", "application/json")
-            .timeout(8000)
-            .caller(this);
-    const bool conditional = useEtag && state->ready && !state->etag.isEmpty();
+    // Normalized logins are URL-safe and never contain the comma delimiter.
+    auto request = NetworkRequest(QString::fromLatin1(USERS_URL) +
+                                  logins.join(QChar(',')))
+                       .sensitive()
+                       .header("Accept", "application/json")
+                       .timeout(8000)
+                       .caller(this);
+    const bool single = lookups.size() == 1;
+    const auto *first = this->channelState(logins.front());
+    // The API publishes no batch validator contract. A per-login tag can
+    // validate only the original single-login response.
+    const bool conditional = single && lookups.front().useEtag &&
+                             first->ready && !first->etag.isEmpty();
     if (conditional)
     {
-        request = std::move(request).header("If-None-Match", state->etag);
+        request = std::move(request).header("If-None-Match", first->etag);
     }
-    const auto handle = [this, login,
+
+    const auto handle = [this, lookups, logins, single,
                          conditional](const NetworkResult &result) {
-        auto *state = this->channelState(login);
-        if (this->handleThrottle(result, login, state->requestAttempts))
+        if (this->pauseOnThrottle(result))
         {
+            const auto now = this->requestClock_.elapsed();
+            for (const auto &lookup : lookups)
+            {
+                if (this->channelState(lookup.login)->requestAttempts <
+                    MAX_ATTEMPTS)
+                {
+                    this->requestQueue_.enqueue(lookup, now);
+                }
+            }
             return;
         }
 
-        if (result.status() == 304)
+        const auto status = result.status();
+        if (status == 304 && conditional &&
+            this->channelState(logins.front())->ready)
         {
             this->requestQueue_.noteSuccess();
-            if (conditional && state->ready)
+            this->channelState(logins.front())->fetchedThisSession = true;
+            return;
+        }
+        if (status == 404)
+        {
+            this->requestQueue_.noteSuccess();
+            if (single)
             {
+                auto *state = this->channelState(logins.front());
+                state->record = {};
+                state->etag.clear();
+                state->ready = true;
                 state->fetchedThisSession = true;
                 return;
             }
-            state->etag.clear();
-            state->nextRetryAt = nextRetry(state->requestAttempts);
-            qCWarning(chatterinoApp)
-                << "[Potat] Unusable channel Not Modified response.";
-            return;
-        }
-        if (result.status() == 404)
-        {
-            this->requestQueue_.noteSuccess();
-            state->record = {};
-            state->etag.clear();
-            state->ready = true;
-            state->fetchedThisSession = true;
-            return;
-        }
-        if (result.error() != QNetworkReply::NoError)
-        {
-            state->nextRetryAt = nextRetry(state->requestAttempts);
-            qCWarning(chatterinoApp) << "[Potat] Channel record request failed:"
-                                     << result.formatError();
-            return;
         }
 
-        this->requestQueue_.noteSuccess();
-        auto record = potat::detail::parseChannel(result.getData());
-        if (!record)
+        QHash<QString, potat::detail::ChannelResponseRecord> records;
+        if (status == 200 && result.error() == QNetworkReply::NoError)
         {
-            state->nextRetryAt = nextRetry(state->requestAttempts);
-            qCWarning(chatterinoApp)
-                << "[Potat] Ignoring an invalid channel record.";
-            return;
+            this->requestQueue_.noteSuccess();
+            records = potat::detail::parseChannelResponse(result.getData(),
+                                                          logins);
         }
-        state->record = std::move(*record);
-        state->etag = QString::fromUtf8(result.etag());
-        state->ready = true;
-        state->fetchedThisSession = true;
-        if (this->saveChannelCache(login, result.getData()))
+        else if (status != 404)
         {
-            this->saveChannelMetadata(login, result.getData());
+            qCWarning(chatterinoApp) << "[Potat] Channel record request failed:"
+                                     << result.formatError();
+        }
+
+        for (const auto &login : logins)
+        {
+            auto *state = this->channelState(login);
+            auto validated = records.find(login);
+            if (validated == records.end())
+            {
+                state->nextRetryAt = nextRetry(state->requestAttempts);
+                // Check unresolved members individually when next requested.
+                // An unscoped batch 404 cannot confirm any particular login.
+                if (status == 200 || status == 304 || status == 400 ||
+                    status == 404)
+                {
+                    state->retryIndividually = true;
+                }
+                if (status == 304 && single)
+                {
+                    state->etag.clear();
+                }
+                continue;
+            }
+
+            state->record = std::move(validated->record);
+            state->etag = validated->hasOriginalPayload
+                              ? QString::fromUtf8(result.etag())
+                              : QString{};
+            state->ready = true;
+            state->fetchedThisSession = true;
+            if (this->saveChannelCache(login, validated->payload))
+            {
+                this->saveChannelMetadata(login, validated->payload);
+            }
         }
     };
+
     std::move(request)
         .onSuccess(handle)
         .onError(handle)
-        .finally([this, login] {
-            auto *state = this->channelState(login);
-            state->requestInFlight = false;
+        .finally([this, logins] {
+            for (const auto &login : logins)
+            {
+                this->channelState(login)->requestInFlight = false;
+            }
             this->requestQueue_.finish();
             this->commandsUpdated.invoke();
             this->pumpRequests();

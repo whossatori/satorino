@@ -64,6 +64,15 @@ namespace potat::detail {
 
 std::vector<PotatCommand> parseCommands(const QByteArray &payload);
 std::optional<PotatChannelRecord> parseChannel(const QByteArray &payload);
+
+struct ChannelResponseRecord {
+    PotatChannelRecord record;
+    QByteArray payload;
+    bool hasOriginalPayload = false;
+};
+
+QHash<QString, ChannelResponseRecord> parseChannelResponse(
+    const QByteArray &payload, const QStringList &logins);
 QJsonObject channelMetadata(const QString &login, const QString &etag,
                             const QByteArray &payload);
 QString channelValidator(const QJsonObject &metadata, const QString &login,
@@ -99,20 +108,20 @@ private:
         bool ready = false;
         bool requestInFlight = false;
         bool fetchedThisSession = false;
+        bool retryIndividually = false;
         int requestAttempts = 0;
         QDateTime nextRetryAt;
         PotatChannelRecord record;
     };
 
     void pumpRequests();
-    bool handleThrottle(const NetworkResult &result, const QString &login,
-                        int attempts);
+    bool pauseOnThrottle(const NetworkResult &result);
     void loadCache();
     void requestCatalog(bool useEtag = true);
     bool saveCache(const QByteArray &payload) const;
     void saveMetadata() const;
     void loadChannelCache(const QString &login);
-    void requestChannel(const QString &login, bool useEtag);
+    void requestChannels(const std::vector<potat::detail::Lookup> &lookups);
     bool saveChannelCache(const QString &login,
                           const QByteArray &payload) const;
     void saveChannelMetadata(const QString &login,
