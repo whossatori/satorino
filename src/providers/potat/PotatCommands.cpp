@@ -8,6 +8,7 @@
 #include "singletons/Settings.hpp"
 #include "util/QStringHash.hpp"  // IWYU pragma: keep
 
+#include <QCryptographicHash>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -19,6 +20,8 @@
 
 #include <algorithm>
 #include <array>
+#include <limits>
+#include <utility>
 #include <unordered_set>
 
 namespace chatterino {
@@ -27,6 +30,15 @@ namespace {
 
 constexpr auto CATALOG_URL = "https://api.potat.app/help";
 constexpr auto USERS_URL = "https://api.potat.app/users/";
+constexpr int MAX_ATTEMPTS = 3;
+
+QDateTime nextRetry(int attempts)
+{
+    constexpr auto delays = std::array{30, 120, 600};
+    const auto seconds =
+        delays.at(std::min(attempts - 1, int(delays.size()) - 1));
+    return QDateTime::currentDateTimeUtc().addSecs(seconds);
+}
 constexpr auto CACHE_FILE = "potat-command-catalog.json";
 constexpr auto META_FILE = "potat-command-catalog.meta.json";
 constexpr qsizetype MAX_PAYLOAD_SIZE = 2 * 1024 * 1024;
@@ -621,7 +633,98 @@ std::optional<PotatChannelRecord> parseChannel(const QByteArray &payload)
     return record;
 }
 
+QJsonObject channelMetadata(const QString &login, const QString &etag,
+                            const QByteArray &payload)
+{
+    const auto digest =
+        QCryptographicHash::hash(payload, QCryptographicHash::Sha256).toHex();
+    return {{QStringLiteral("login"), login},
+            {QStringLiteral("etag"), etag},
+            {QStringLiteral("sha256"), QString::fromLatin1(digest)}};
+}
+
+QString channelValidator(const QJsonObject &metadata, const QString &login,
+                         const QByteArray &payload)
+{
+    if (metadata.value(QStringLiteral("login")).toString() != login)
+    {
+        return {};
+    }
+    const auto digest =
+        QCryptographicHash::hash(payload, QCryptographicHash::Sha256).toHex();
+    if (metadata.value(QStringLiteral("sha256")).toString() !=
+        QString::fromLatin1(digest))
+    {
+        return {};
+    }
+    return metadata.value(QStringLiteral("etag")).toString();
+}
+
 }  // namespace potat::detail
+
+PotatCommands::PotatCommands()
+{
+    this->requestClock_.start();
+    this->requestTimer_.setSingleShot(true);
+    this->requestTimer_.setTimerType(Qt::PreciseTimer);
+    QObject::connect(&this->requestTimer_, &QTimer::timeout, this,
+                     &PotatCommands::pumpRequests);
+}
+
+void PotatCommands::pumpRequests()
+{
+    if (isAppAboutToQuit())
+    {
+        this->requestTimer_.stop();
+        return;
+    }
+    const auto now = this->requestClock_.elapsed();
+    const auto delay = this->requestQueue_.waitMs(now);
+    if (!delay)
+    {
+        this->requestTimer_.stop();
+        return;
+    }
+    if (*delay > 0)
+    {
+        // Recheck the monotonic deadline when a long server pause spans
+        // multiple QTimer intervals.
+        this->requestTimer_.start(
+            int(std::min(*delay, qint64(std::numeric_limits<int>::max()))));
+        return;
+    }
+
+    this->requestTimer_.stop();
+    const auto lookup = this->requestQueue_.take(now);
+    if (lookup->login.isEmpty())
+    {
+        this->requestCatalog(lookup->useEtag);
+    }
+    else
+    {
+        this->requestChannel(lookup->login, lookup->useEtag);
+    }
+}
+
+bool PotatCommands::handleThrottle(const NetworkResult &result,
+                                   const QString &login, int attempts)
+{
+    const auto now = this->requestClock_.elapsed();
+    if (!this->requestQueue_.throttle(result.status().value_or(0),
+                                      result.retryAfter(), now,
+                                      QDateTime::currentDateTimeUtc()))
+    {
+        return false;
+    }
+
+    qCWarning(chatterinoApp) << "[Potat] Pausing API requests after HTTP"
+                             << result.status().value_or(0);
+    if (attempts < MAX_ATTEMPTS)
+    {
+        this->requestQueue_.enqueue(login, true, now);
+    }
+    return true;
+}
 
 void PotatCommands::ensureLoaded()
 {
@@ -630,13 +733,15 @@ void PotatCommands::ensureLoaded()
         this->loadCache();
     }
     if (this->fetchedThisSession_ || this->requestInFlight_ ||
-        this->requestAttempts_ >= 3 ||
+        this->requestAttempts_ >= MAX_ATTEMPTS ||
+        this->requestQueue_.contains({}) ||
         (this->nextRetryAt_.isValid() &&
          QDateTime::currentDateTimeUtc() < this->nextRetryAt_))
     {
         return;
     }
-    this->requestCatalog();
+    this->requestQueue_.enqueue({}, true, this->requestClock_.elapsed());
+    this->pumpRequests();
 }
 
 const std::vector<PotatCommand> &PotatCommands::commands() const
@@ -646,7 +751,7 @@ const std::vector<PotatCommand> &PotatCommands::commands() const
 
 bool PotatCommands::isLoading() const
 {
-    return this->requestInFlight_;
+    return this->requestInFlight_ || this->requestQueue_.contains({});
 }
 
 void PotatCommands::loadCache()
@@ -677,10 +782,6 @@ void PotatCommands::loadCache()
 
 void PotatCommands::requestCatalog(bool useEtag)
 {
-    if (this->requestInFlight_ || this->requestAttempts_ >= 3)
-    {
-        return;
-    }
     this->requestInFlight_ = true;
     ++this->requestAttempts_;
 
@@ -694,6 +795,11 @@ void PotatCommands::requestCatalog(bool useEtag)
     }
     std::move(request)
         .onSuccess([this](const NetworkResult &result) {
+            if (this->handleThrottle(result, {}, this->requestAttempts_))
+            {
+                return;
+            }
+            this->requestQueue_.noteSuccess();
             if (result.status() == 304)
             {
                 if (this->commands_.empty())
@@ -711,11 +817,7 @@ void PotatCommands::requestCatalog(bool useEtag)
             {
                 qCWarning(chatterinoApp)
                     << "[Potat] Ignoring an invalid command catalog.";
-                const auto delays = std::array{30, 120, 600};
-                const auto delay = delays.at(std::min(
-                    this->requestAttempts_ - 1, int(delays.size()) - 1));
-                this->nextRetryAt_ =
-                    QDateTime::currentDateTimeUtc().addSecs(delay);
+                this->nextRetryAt_ = nextRetry(this->requestAttempts_);
                 return;
             }
             this->commands_ = std::move(commands);
@@ -727,25 +829,26 @@ void PotatCommands::requestCatalog(bool useEtag)
             }
         })
         .onError([this](const NetworkResult &result) {
-            const auto delays = std::array{30, 120, 600};
-            const auto delay = delays.at(
-                std::min(this->requestAttempts_ - 1, int(delays.size()) - 1));
-            this->nextRetryAt_ = QDateTime::currentDateTimeUtc().addSecs(delay);
+            if (this->handleThrottle(result, {}, this->requestAttempts_))
+            {
+                return;
+            }
+            this->nextRetryAt_ = nextRetry(this->requestAttempts_);
             qCWarning(chatterinoApp)
                 << "[Potat] Command catalog request failed:"
                 << result.formatError();
         })
         .finally([this] {
             this->requestInFlight_ = false;
-            const auto retryWithoutEtag = this->retryWithoutEtag_;
-            this->retryWithoutEtag_ = false;
-            this->commandsUpdated.invoke();
-            if (retryWithoutEtag)
+            if (std::exchange(this->retryWithoutEtag_, false) &&
+                this->requestAttempts_ < MAX_ATTEMPTS)
             {
-                QTimer::singleShot(0, this, [this] {
-                    this->requestCatalog(false);
-                });
+                this->requestQueue_.enqueue({}, false,
+                                            this->requestClock_.elapsed());
             }
+            this->requestQueue_.finish();
+            this->commandsUpdated.invoke();
+            this->pumpRequests();
         })
         .execute();
 }
@@ -811,13 +914,15 @@ void PotatCommands::ensureChannel(const QString &channelLogin)
         this->loadChannelCache(login);
     }
     if (state->fetchedThisSession || state->requestInFlight ||
-        state->requestAttempts >= 3 ||
+        state->requestAttempts >= MAX_ATTEMPTS ||
+        this->requestQueue_.contains(login) ||
         (state->nextRetryAt.isValid() &&
          QDateTime::currentDateTimeUtc() < state->nextRetryAt))
     {
         return;
     }
-    this->requestChannel(login, true);
+    this->requestQueue_.enqueue(login, true, this->requestClock_.elapsed());
+    this->pumpRequests();
 }
 
 bool PotatCommands::channelReady(const QString &channelLogin) const
@@ -829,7 +934,9 @@ bool PotatCommands::channelReady(const QString &channelLogin) const
 bool PotatCommands::isChannelLoading(const QString &channelLogin) const
 {
     const auto *state = this->channelState(channelLogin);
-    return state != nullptr && state->requestInFlight;
+    return state != nullptr &&
+           (state->requestInFlight ||
+            this->requestQueue_.contains(normalizeLogin(channelLogin)));
 }
 
 bool PotatCommands::isJoined(const QString &channelLogin) const
@@ -908,6 +1015,18 @@ void PotatCommands::loadChannelCache(const QString &login)
         return;
     }
     state->cacheChecked = true;
+    QFile cache(getApp()->getPaths().cacheFilePath(
+        QStringLiteral("potat-channel-%1.json").arg(login)));
+    if (!cache.open(QIODevice::ReadOnly))
+    {
+        return;
+    }
+    const auto payload = cache.read(MAX_CHANNEL_PAYLOAD_SIZE + 1);
+    auto record = potat::detail::parseChannel(payload);
+    if (!record)
+    {
+        return;
+    }
     QFile metadata(getApp()->getPaths().cacheFilePath(
         QStringLiteral("potat-channel-%1.meta.json").arg(login)));
     if (metadata.open(QIODevice::ReadOnly))
@@ -915,22 +1034,7 @@ void PotatCommands::loadChannelCache(const QString &login)
         const auto object =
             QJsonDocument::fromJson(metadata.read(MAX_METADATA_SIZE + 1))
                 .object();
-        if (object.value(QStringLiteral("login")).toString() == login)
-        {
-            state->etag = object.value(QStringLiteral("etag")).toString();
-        }
-    }
-    QFile cache(getApp()->getPaths().cacheFilePath(
-        QStringLiteral("potat-channel-%1.json").arg(login)));
-    if (!cache.open(QIODevice::ReadOnly))
-    {
-        return;
-    }
-    auto record =
-        potat::detail::parseChannel(cache.read(MAX_CHANNEL_PAYLOAD_SIZE + 1));
-    if (!record)
-    {
-        return;
+        state->etag = potat::detail::channelValidator(object, login, payload);
     }
     state->record = std::move(*record);
     state->ready = true;
@@ -939,107 +1043,88 @@ void PotatCommands::loadChannelCache(const QString &login)
 void PotatCommands::requestChannel(const QString &login, bool useEtag)
 {
     auto *state = this->channelState(login);
-    if (state == nullptr || state->requestInFlight ||
-        state->requestAttempts >= 3)
-    {
-        return;
-    }
     state->requestInFlight = true;
     ++state->requestAttempts;
 
+    // Potat user lookup adapter. Dispatch one login until the multi-user
+    // request, result mapping and validator contract are confirmed.
     auto request =
         NetworkRequest(QString::fromLatin1(USERS_URL) +
                        QString::fromUtf8(QUrl::toPercentEncoding(login)))
             .header("Accept", "application/json")
             .timeout(8000)
             .caller(this);
-    if (useEtag && !state->etag.isEmpty())
+    const bool conditional = useEtag && state->ready && !state->etag.isEmpty();
+    if (conditional)
     {
         request = std::move(request).header("If-None-Match", state->etag);
     }
-    std::move(request)
-        .onSuccess([this, login](const NetworkResult &result) {
-            auto *state = this->channelState(login);
-            if (state == nullptr)
+    const auto handle = [this, login,
+                         conditional](const NetworkResult &result) {
+        auto *state = this->channelState(login);
+        if (this->handleThrottle(result, login, state->requestAttempts))
+        {
+            return;
+        }
+
+        if (result.status() == 304)
+        {
+            this->requestQueue_.noteSuccess();
+            if (conditional && state->ready)
             {
-                return;
-            }
-            if (result.status() == 304)
-            {
-                if (!state->ready)
-                {
-                    state->etag.clear();
-                    state->retryWithoutEtag = true;
-                    return;
-                }
                 state->fetchedThisSession = true;
                 return;
             }
-            if (result.status() == 404)
-            {
-                state->record = {};
-                state->ready = true;
-                state->fetchedThisSession = true;
-                return;
-            }
-            auto record = potat::detail::parseChannel(
-                result.getData().left(MAX_CHANNEL_PAYLOAD_SIZE + 1));
-            if (!record)
-            {
-                qCWarning(chatterinoApp)
-                    << "[Potat] Ignoring an invalid channel record.";
-                const auto delays = std::array{30, 120, 600};
-                const auto delay = delays.at(std::min(
-                    state->requestAttempts - 1, int(delays.size()) - 1));
-                state->nextRetryAt =
-                    QDateTime::currentDateTimeUtc().addSecs(delay);
-                return;
-            }
-            state->record = std::move(*record);
-            state->etag = QString::fromUtf8(result.etag());
+            state->etag.clear();
+            state->nextRetryAt = nextRetry(state->requestAttempts);
+            qCWarning(chatterinoApp)
+                << "[Potat] Unusable channel Not Modified response.";
+            return;
+        }
+        if (result.status() == 404)
+        {
+            this->requestQueue_.noteSuccess();
+            state->record = {};
+            state->etag.clear();
             state->ready = true;
             state->fetchedThisSession = true;
-            if (this->saveChannelCache(login, result.getData()))
-            {
-                this->saveChannelMetadata(login);
-            }
-        })
-        .onError([this, login](const NetworkResult &result) {
-            auto *state = this->channelState(login);
-            if (state == nullptr)
-            {
-                return;
-            }
-            if (result.status() == 404)
-            {
-                state->record = {};
-                state->ready = true;
-                state->fetchedThisSession = true;
-                return;
-            }
-            const auto delays = std::array{30, 120, 600};
-            const auto delay = delays.at(
-                std::min(state->requestAttempts - 1, int(delays.size()) - 1));
-            state->nextRetryAt = QDateTime::currentDateTimeUtc().addSecs(delay);
+            return;
+        }
+        if (result.error() != QNetworkReply::NoError)
+        {
+            state->nextRetryAt = nextRetry(state->requestAttempts);
             qCWarning(chatterinoApp) << "[Potat] Channel record request failed:"
                                      << result.formatError();
-        })
+            return;
+        }
+
+        this->requestQueue_.noteSuccess();
+        auto record = potat::detail::parseChannel(result.getData());
+        if (!record)
+        {
+            state->nextRetryAt = nextRetry(state->requestAttempts);
+            qCWarning(chatterinoApp)
+                << "[Potat] Ignoring an invalid channel record.";
+            return;
+        }
+        state->record = std::move(*record);
+        state->etag = QString::fromUtf8(result.etag());
+        state->ready = true;
+        state->fetchedThisSession = true;
+        if (this->saveChannelCache(login, result.getData()))
+        {
+            this->saveChannelMetadata(login, result.getData());
+        }
+    };
+    std::move(request)
+        .onSuccess(handle)
+        .onError(handle)
         .finally([this, login] {
             auto *state = this->channelState(login);
-            if (state == nullptr)
-            {
-                return;
-            }
             state->requestInFlight = false;
-            const auto retryWithoutEtag = state->retryWithoutEtag;
-            state->retryWithoutEtag = false;
+            this->requestQueue_.finish();
             this->commandsUpdated.invoke();
-            if (retryWithoutEtag)
-            {
-                QTimer::singleShot(0, this, [this, login] {
-                    this->requestChannel(login, false);
-                });
-            }
+            this->pumpRequests();
         })
         .execute();
 }
@@ -1057,7 +1142,8 @@ bool PotatCommands::saveChannelCache(const QString &login,
     return file.commit();
 }
 
-void PotatCommands::saveChannelMetadata(const QString &login) const
+void PotatCommands::saveChannelMetadata(const QString &login,
+                                        const QByteArray &payload) const
 {
     const auto *state = this->channelState(login);
     if (state == nullptr)
@@ -1070,8 +1156,8 @@ void PotatCommands::saveChannelMetadata(const QString &login) const
     {
         return;
     }
-    file.write(QJsonDocument(QJsonObject{{QStringLiteral("etag"), state->etag},
-                                         {QStringLiteral("login"), login}})
+    file.write(QJsonDocument(
+                   potat::detail::channelMetadata(login, state->etag, payload))
                    .toJson(QJsonDocument::Compact));
     file.commit();
 }

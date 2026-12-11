@@ -1,20 +1,26 @@
 #pragma once
 
 #include "controllers/completion/CommandUsage.hpp"
+#include "providers/potat/PotatRequestQueue.hpp"
 
 #include <pajlada/signals/signal.hpp>
 #include <QByteArray>
 #include <QDateTime>
+#include <QElapsedTimer>
 #include <QHash>
+#include <QJsonObject>
 #include <QObject>
 #include <QString>
 #include <QStringList>
+#include <QTimer>
 
 #include <memory>
 #include <optional>
 #include <vector>
 
 namespace chatterino {
+
+class NetworkResult;
 
 struct PotatCommand {
     QString name;
@@ -58,13 +64,17 @@ namespace potat::detail {
 
 std::vector<PotatCommand> parseCommands(const QByteArray &payload);
 std::optional<PotatChannelRecord> parseChannel(const QByteArray &payload);
+QJsonObject channelMetadata(const QString &login, const QString &etag,
+                            const QByteArray &payload);
+QString channelValidator(const QJsonObject &metadata, const QString &login,
+                         const QByteArray &payload);
 
 }  // namespace potat::detail
 
 class PotatCommands final : public QObject
 {
 public:
-    PotatCommands() = default;
+    PotatCommands();
 
     void ensureLoaded();
     void ensureChannel(const QString &channelLogin);
@@ -89,12 +99,14 @@ private:
         bool ready = false;
         bool requestInFlight = false;
         bool fetchedThisSession = false;
-        bool retryWithoutEtag = false;
         int requestAttempts = 0;
         QDateTime nextRetryAt;
         PotatChannelRecord record;
     };
 
+    void pumpRequests();
+    bool handleThrottle(const NetworkResult &result, const QString &login,
+                        int attempts);
     void loadCache();
     void requestCatalog(bool useEtag = true);
     bool saveCache(const QByteArray &payload) const;
@@ -103,7 +115,8 @@ private:
     void requestChannel(const QString &login, bool useEtag);
     bool saveChannelCache(const QString &login,
                           const QByteArray &payload) const;
-    void saveChannelMetadata(const QString &login) const;
+    void saveChannelMetadata(const QString &login,
+                             const QByteArray &payload) const;
     ChannelState *channelState(const QString &channelLogin);
     const ChannelState *channelState(const QString &channelLogin) const;
     static QString normalizeLogin(const QString &channelLogin);
@@ -117,6 +130,9 @@ private:
     int requestAttempts_ = 0;
     QDateTime nextRetryAt_;
     QHash<QString, ChannelState> channelStates_;
+    potat::detail::RequestQueue requestQueue_;
+    QElapsedTimer requestClock_;
+    QTimer requestTimer_;
 };
 
 }  // namespace chatterino
