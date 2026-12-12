@@ -32,12 +32,16 @@ enum class MessageElementFlag : int64_t;
 using MessageElementFlags = FlagsEnum<MessageElementFlag>;
 
 enum class MessageLayoutFlag : uint8_t {
+    /// The message is the selected review in the /automod queue
+    AutoModReviewSelected = 1 << 0,
     RequiresBufferUpdate = 1 << 1,
     RequiresLayout = 1 << 2,
     AlternateBackground = 1 << 3,
     Collapsed = 1 << 4,
     Expanded = 1 << 5,
     IgnoreHighlights = 1 << 6,
+    /// The message is laid out in the /automod queue
+    AutoModReviewChannel = 1 << 7,
 };
 using MessageLayoutFlags = FlagsEnum<MessageLayoutFlag>;
 
@@ -69,11 +73,17 @@ public:
     MessageLayoutFlags flags;
 
     bool layout(const MessageLayoutContext &ctx, bool shouldInvalidateBuffer);
+    /// Updates the cached size of the message without keeping its layout
+    /// elements around if they were freed
+    bool layoutForMeasurement(const MessageLayoutContext &ctx);
 
     MessagePaintResult paint(const MessagePaintContext &ctx);
     void invalidateBuffer();
     void deleteBuffer();
+    /// Frees the drawing buffer and the layout elements. The cached size is
+    /// kept, the elements are recreated by the next call to layout().
     void deleteCache();
+    bool hasCache() const;
 
     const MessageLayoutElement *getElementAt(QPointF point) const;
 
@@ -92,6 +102,8 @@ public:
     bool isDisabled() const;
 
 private:
+    bool layoutImpl(const MessageLayoutContext &ctx,
+                    bool shouldInvalidateBuffer, bool retainContainer);
     void actuallyLayout(const MessageLayoutContext &ctx);
     void updateBuffer(QPixmap *buffer, const MessagePaintContext &ctx);
 
@@ -100,14 +112,21 @@ private:
     const MessagePtr message_;
     // satorino: declared before container so the prefix outlives its layout elements.
     std::unique_ptr<MessageElement> localFlagMark_;
-    MessageLayoutContainer container_;
+    std::unique_ptr<MessageLayoutContainer> container_;
     std::optional<QColor> localFlagBackground_;
     std::optional<QColor>
         nativeFlagBackground_;  // satorino: higher than ordinary/local highlights
     std::unique_ptr<QPixmap> buffer_;
     bool bufferValid_ = false;
 
+    // cached from the container so they stay valid after deleteCache()
     qreal height_ = 0;
+    int firstLineHeight_ = 0;
+    int width_ = 0;
+    int layoutContentWidth_ = 0;
+    size_t lineCount_ = 0;
+    size_t firstMessageCharacterIndex_ = 0;
+    size_t lastCharacterIndex_ = 0;
     int currentLayoutWidth_ = -1;
     int layoutState_ = -1;
     std::uint32_t themeGeneration_ = 0;

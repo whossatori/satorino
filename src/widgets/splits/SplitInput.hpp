@@ -68,6 +68,7 @@ public:
         return this->submittingInputText_;
     }
     void insertText(const QString &text);
+    void setWhisperTarget(const QString &username) const;
 
     void setReply(MessagePtr target, std::weak_ptr<Channel> channel);
     void setPlaceholderText(const QString &text);

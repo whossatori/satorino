@@ -82,6 +82,9 @@ set(SOURCE_FILES
         controllers/accounts/AccountModel.cpp
         controllers/accounts/AccountModel.hpp
 
+        controllers/automod/AutoModReviewController.cpp
+        controllers/automod/AutoModReviewController.hpp
+
         controllers/commands/builtin/chatterino/Debugging.cpp
         controllers/commands/builtin/chatterino/Debugging.hpp
         controllers/commands/builtin/Misc.cpp
@@ -231,6 +234,8 @@ set(SOURCE_FILES
         controllers/highlights/HighlightCheck.hpp
         controllers/highlights/HighlightController.cpp
         controllers/highlights/HighlightController.hpp
+        controllers/highlights/HighlightMatch.cpp
+        controllers/highlights/HighlightMatch.hpp
         controllers/highlights/HighlightResult.cpp
         controllers/highlights/HighlightResult.hpp
         controllers/highlights/Legacy.hpp
@@ -440,6 +445,8 @@ set(SOURCE_FILES
         messages/search/BadgePredicate.hpp
         messages/search/ChannelPredicate.cpp
         messages/search/ChannelPredicate.hpp
+        messages/search/ClientPredicate.cpp
+        messages/search/ClientPredicate.hpp
         messages/search/LinkPredicate.cpp
         messages/search/LinkPredicate.hpp
         messages/search/MessageFlagsPredicate.cpp
@@ -620,6 +627,9 @@ set(SOURCE_FILES
         providers/seventv/SeventvEmotes.hpp
         providers/seventv/SeventvEventAPI.cpp
         providers/seventv/SeventvEventAPI.hpp
+        providers/seventv/SeventvHiddenPaint.hpp
+        providers/seventv/SeventvHiddenPaintModel.cpp
+        providers/seventv/SeventvHiddenPaintModel.hpp
         providers/seventv/SeventvPaints.cpp
         providers/seventv/SeventvPaints.hpp
         providers/seventv/SeventvPersonalEmotes.cpp
@@ -647,6 +657,8 @@ set(SOURCE_FILES
 
         providers/twitch/ChannelPointReward.cpp
         providers/twitch/ChannelPointReward.hpp
+        providers/twitch/ChatColorCycler.cpp
+        providers/twitch/ChatColorCycler.hpp
         providers/twitch/IrcMessageHandler.cpp
         providers/twitch/IrcMessageHandler.hpp
         providers/twitch/ModerationActionLogs.cpp
@@ -804,6 +816,8 @@ set(SOURCE_FILES
         util/LayoutHelper.hpp
         util/LoadPixmap.cpp
         util/LoadPixmap.hpp
+        util/MemoryReclaimer.cpp
+        util/MemoryReclaimer.hpp
         util/MultiChannel.cpp
         util/MultiChannel.hpp
         util/OnceFlag.cpp
@@ -817,10 +831,14 @@ set(SOURCE_FILES
         util/RatelimitBucket.hpp
         util/RenameThread.cpp
         util/RenameThread.hpp
+        util/Restart.cpp
+        util/Restart.hpp
         util/SampleData.cpp
         util/SampleData.hpp
         util/SelfCheck.cpp
         util/SelfCheck.hpp
+        util/SettingsTransfer.cpp
+        util/SettingsTransfer.hpp
         util/SharedPtrElementLess.hpp
         util/SignalListener.hpp
         util/StreamLink.cpp
@@ -863,6 +881,8 @@ set(SOURCE_FILES
         widgets/BaseWindow.hpp
         widgets/ChatterListWidget.cpp
         widgets/ChatterListWidget.hpp
+        widgets/FollowedChannelsWindow.cpp
+        widgets/FollowedChannelsWindow.hpp
         widgets/DraggablePopup.cpp
         widgets/DraggablePopup.hpp
         widgets/FramelessEmbedWindow.cpp
@@ -929,6 +949,8 @@ set(SOURCE_FILES
         widgets/dialogs/ChannelPointsChartDialog.hpp
         widgets/dialogs/ChannelPointsChartView.cpp
         widgets/dialogs/ChannelPointsChartView.hpp
+        widgets/dialogs/ChatColorCycleDialog.cpp
+        widgets/dialogs/ChatColorCycleDialog.hpp
         widgets/dialogs/ColorPickerDialog.cpp
         widgets/dialogs/ColorPickerDialog.hpp
         widgets/dialogs/CrossBanDialog.cpp
@@ -941,6 +963,8 @@ set(SOURCE_FILES
         widgets/dialogs/EmotePopup.hpp
         widgets/dialogs/GifPickerDialog.cpp
         widgets/dialogs/GifPickerDialog.hpp
+        widgets/dialogs/StreamLinkErrorPopup.cpp
+        widgets/dialogs/StreamLinkErrorPopup.hpp
 
         widgets/dialogs/font/FontDialog.cpp
         widgets/dialogs/font/FontDialog.hpp
@@ -959,6 +983,8 @@ set(SOURCE_FILES
 
         widgets/dialogs/KickLoginPage.cpp
         widgets/dialogs/KickLoginPage.hpp
+        widgets/dialogs/HiddenSeventvPaintsDialog.cpp
+        widgets/dialogs/HiddenSeventvPaintsDialog.hpp
         widgets/dialogs/LastRunCrashDialog.cpp
         widgets/dialogs/LastRunCrashDialog.hpp
         widgets/dialogs/LoginDialog.cpp
@@ -1019,6 +1045,8 @@ set(SOURCE_FILES
         widgets/helper/color/SBCanvas.cpp
         widgets/helper/color/SBCanvas.hpp
 
+        widgets/helper/AutoModReviewBar.cpp
+        widgets/helper/AutoModReviewBar.hpp
         widgets/helper/ChannelCategoryPicker.cpp
         widgets/helper/ChannelCategoryPicker.hpp
         widgets/helper/ChannelView.cpp
@@ -1092,6 +1120,8 @@ set(SOURCE_FILES
         widgets/settingspages/AboutPage.hpp
         widgets/settingspages/AccountsPage.cpp
         widgets/settingspages/AccountsPage.hpp
+        widgets/settingspages/BackupsPage.cpp
+        widgets/settingspages/BackupsPage.hpp
         widgets/settingspages/CommandPage.cpp
         widgets/settingspages/CommandPage.hpp
         widgets/settingspages/CustomWidgets.hpp
@@ -1249,6 +1279,43 @@ source_group(TREE ${CMAKE_SOURCE_DIR} FILES ${SOURCE_FILES})
 list(APPEND SOURCE_FILES ${RES_AUTOGEN_FILES})
 
 add_library(${LIBRARY_PROJECT} OBJECT ${SOURCE_FILES})
+
+if (SKIP_LUA_DEFINITIONS_GENERATION)
+    message(STATUS "Skipping lua definition generation")
+else ()
+    message(STATUS "Doing lua definition generation")
+    find_package(Python3 COMPONENTS Interpreter)
+
+    set(outfile "${CMAKE_SOURCE_DIR}/docs/lua-meta/globals.lua")
+    set(outputs "${outfile}")
+    if (FORCE_LUA_DEFINITIONS_GENERATION)
+        # HACK(Mm2PL): Trick make into running our script
+        list(APPEND outputs _fake_output)
+        set(args "--panic-on-error")
+    else()
+        set(args "--no-panic-on-error" "--log=WARN")
+    endif()
+
+    if (Python3_EXECUTABLE)
+        add_custom_command(
+            COMMENT "Generating Lua definitions"
+            DEPENDS "${CMAKE_SOURCE_DIR}/scripts/make_luals_meta.py"
+            DEPFILE "${CMAKE_BINARY_DIR}/docs/plugin-meta.lua.d"
+            COMMAND "${Python3_EXECUTABLE}" "scripts/make_luals_meta.py" --depfile "${CMAKE_BINARY_DIR}/docs/plugin-meta.lua.d" ${args}
+            OUTPUT ${outputs}
+            WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+            VERBATIM
+        )
+        add_custom_target(plugin_definitions ALL DEPENDS "${outfile}")
+        add_dependencies(${LIBRARY_PROJECT} plugin_definitions)
+    else ()
+        if (FORCE_LUA_DEFINITIONS_GENERATION)
+            message(FATAL_ERROR "Missing python3 for lua definition generation")
+        else ()
+            message(STATUS "Generation of LuaLS meta is not supported (use FORCE_LUA_DEFINITIONS_GENERATION=On to get more information)")
+        endif ()
+    endif ()
+endif ()
 
 if (APPLE)
     target_link_libraries(${LIBRARY_PROJECT} PRIVATE
@@ -1545,6 +1612,7 @@ target_compile_definitions(${VERSION_PROJECT} PRIVATE
     CHATTERINO_GIT_RELEASE=\"${GIT_RELEASE}\"
     CHATTERINO_GIT_COMMIT=\"${GIT_COMMIT}\"
     CHATTERINO_GIT_MODIFIED=${GIT_MODIFIED}
+    CHATTERINO_BUILD_NUMBER=${GIT_BUILD_NUMBER}
     CHATTERINO_NIGHTLY_BUILD=$<BOOL:${CHATTERINO_NIGHTLY_BUILD}>
 
     CHATTERINO_CMAKE_GEN_DATE=\"${cmake_gen_date}\"

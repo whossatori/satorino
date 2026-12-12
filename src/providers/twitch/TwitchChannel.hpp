@@ -206,6 +206,7 @@ public:
         int predictionWindowSeconds = 0;
         QDateTime createdAt;
         std::optional<QDateTime> lockedAt;
+        std::optional<QDateTime> endedAt;
         QString winningOutcomeId;
         QString createdByName;
         QString lockedByName;
@@ -360,7 +361,8 @@ public:
     void tryEmitPollCreatedSystemMessage(const PollEvent &poll);
     qint64 channelPointBalance() const;
     bool isChannelPointsFetchInFlight() const;
-    bool shouldShowChannelPoints() const;
+    /// Broadcasters have no balance in their own channel and redeem for free.
+    bool hasUnlimitedChannelPoints() const;
     void setChannelPointBalance(qint64 balance);
     void handleChatWarningPubSub(const QJsonObject &payload);
     void handleChatWarningNotice();
@@ -555,6 +557,9 @@ public:
                             bool isInitialUpdate);
     void updateStreamTitle(const QString &title);
     void updateStreamGame(const QString &gameName, const QString &gameId);
+    /// Update the game and post messages for the title or game changes since
+    /// the last channel poll
+    void updateChannelInfo(const HelixChannel &info);
 
     /**
      * Returns the display name of the user
@@ -651,6 +656,11 @@ private:
     void onLiveStatusChanged(bool isLive, bool isInitialUpdate);
 
     /**
+     * Post a message with the current shared chat session participants
+     **/
+    void announceSharedChatParticipants();
+
+    /**
      * Returns the localized name of the user
      **/
     const QString &getLocalizedName() const override;
@@ -714,6 +724,13 @@ private:
     QDateTime lastChatterRefreshAt_;
 
     UniqueAccess<StreamStatus> streamStatus_;
+    // updateStreamTitle & updateStreamGame also write to streamStatus_, so
+    // comparing against it would swallow changes they saw first
+    struct LastChannelInfo {
+        QString title;
+        QString gameId;
+    };
+    std::optional<LastChannelInfo> lastChannelInfo_;
     UniqueAccess<RoomModes> roomModes;
     UniqueAccess<std::optional<PinnedMessage>> currentPin_;
     std::atomic<int> pinnedMessageRefreshFailures_{0};

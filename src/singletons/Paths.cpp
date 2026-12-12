@@ -98,6 +98,11 @@ QString Paths::defaultProfileDirectory()
 void Paths::initRootDirectory([[maybe_unused]] const Args &args,
                               [[maybe_unused]] const Modes &modes)
 {
+    if (!this->rootAppDataDirectory.isEmpty())
+    {
+        return;
+    }
+
 #ifdef Q_OS_WIN
     // satorino: both Windows distributions open the existing shared profile.
     this->rootAppDataDirectory = defaultProfileDirectory();

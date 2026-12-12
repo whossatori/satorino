@@ -612,9 +612,9 @@ MessagePtr makeChatWarningMessage(const TwitchChannel &channel,
     builder.message().displayName = QStringLiteral("satorino");
     builder.message().localizedName = QStringLiteral("satorino");
     builder.message().usernameColor = QColor("#FFA500");
-    builder.message().serverReceivedTime =
-        warning.createdAt.isValid() ? warning.createdAt
-                                    : QDateTime::currentDateTimeUtc();
+    builder.message().timestamp = warning.createdAt.isValid()
+                                      ? warning.createdAt
+                                      : QDateTime::currentDateTimeUtc();
     builder.message().messageText = text;
     builder.message().searchText = text;
     builder.message().flags.set(MessageFlag::System);
@@ -1547,6 +1547,63 @@ void TwitchChannel::onLiveStatusChanged(bool isLive, bool isInitialUpdate)
             this->roomId());
     }
 };
+
+void TwitchChannel::updateChannelInfo(const HelixChannel &info)
+{
+    this->updateStreamGame(info.gameName, info.gameId);
+
+    const auto previous = this->lastChannelInfo_;
+    this->lastChannelInfo_ = {
+        .title = info.title,
+        .gameId = info.gameId,
+    };
+
+    // the first poll only tells us the starting values
+    if (!previous || !getSettings()->showStreamChangeMessages)
+    {
+        return;
+    }
+
+    const HelixMinimalUser channel{
+        .id = this->roomId(),
+        .login = this->getName(),
+        .displayName = this->nameOptions.actualDisplayName,
+    };
+
+    if (info.title != previous->title)
+    {
+        this->addMessage(MessageBuilder::makeStreamTitleChangedSystemMessage(
+                             channel, info.title),
+                         MessageContext::Original);
+    }
+    if (info.gameId != previous->gameId)
+    {
+        this->addMessage(MessageBuilder::makeStreamGameChangedSystemMessage(
+                             channel, info.gameName),
+                         MessageContext::Original);
+    }
+}
+
+void TwitchChannel::announceSharedChatParticipants()
+{
+    if (!getSettings()->showStreamChangeMessages)
+    {
+        return;
+    }
+
+    const HelixMinimalUser channel{
+        .id = this->roomId(),
+        .login = this->getName(),
+        .displayName = this->nameOptions.actualDisplayName,
+    };
+
+    this->addMessage(
+        this->sharedChatSessionParticipants_.empty()
+            ? MessageBuilder::makeSharedChatEndedSystemMessage(channel)
+            : MessageBuilder::makeSharedChatSystemMessage(
+                  channel, this->sharedChatSessionParticipants_),
+        MessageContext::Original);
+}
 
 void TwitchChannel::updateStreamTitle(const QString &title)
 {
@@ -3240,8 +3297,8 @@ bool TwitchChannel::tryReplaceLastLiveUpdateAddOrRemove(
         return false;
     }
     auto last = this->lastLiveUpdateMessage_.lock();
-    if (!last || !last->flags.has(op) ||
-        last->serverReceivedTime < now.addSecs(-5) || last->loginName != actor)
+    if (!last || !last->flags.has(op) || last->timestamp < now.addSecs(-5) ||
+        last->loginName != actor)
     {
         return false;
     }
@@ -4786,6 +4843,12 @@ void TwitchChannel::handlePredictionUpdate(const QJsonObject &payload)
         prediction.lockedAt = QDateTime::fromString(lockedAtStr, Qt::ISODate);
     }
 
+    auto endedAtStr = event.value("ended_at").toString();
+    if (!endedAtStr.isEmpty())
+    {
+        prediction.endedAt = QDateTime::fromString(endedAtStr, Qt::ISODate);
+    }
+
     const auto createdBy = objectFromAnyKey(event, "created_by", "createdBy");
     prediction.createdByName = userDisplayNameFromObject(createdBy);
 
@@ -4897,8 +4960,13 @@ void TwitchChannel::handlePredictionUpdate(const QJsonObject &payload)
 
     if (systemMessageKind == "canceled")
     {
-        this->setActivePrediction(std::nullopt);
-        return;
+        // A cancel without the event leaves nothing to show
+        if (prediction.id.isEmpty())
+        {
+            this->setActivePrediction(std::nullopt);
+            return;
+        }
+        prediction.status = "CANCELED";
     }
 
     {
@@ -6113,15 +6181,15 @@ bool TwitchChannel::isChannelPointsFetchInFlight() const
     return this->channelPointsFetchInFlight_.load();
 }
 
-bool TwitchChannel::shouldShowChannelPoints() const
+bool TwitchChannel::hasUnlimitedChannelPoints() const
 {
     const auto auth = MoltorinoAuth::resolveCurrentUserToken();
     if (auth.hasToken() && authTokenHasKnownIdentity(auth))
     {
-        return !authTokenBelongsToChannel(auth, *this);
+        return authTokenBelongsToChannel(auth, *this);
     }
 
-    return !this->isBroadcaster();
+    return this->isBroadcaster();
 }
 
 void TwitchChannel::setChannelPointBalance(qint64 balance)
@@ -6178,8 +6246,16 @@ void TwitchChannel::refreshSharedChatSessionState()
                     QDateTime::currentDateTime();
                 this->nextSharedChatSessionUpdateTimer_.stop();
 
+                const bool wasInSession =
+                    !this->sharedChatSessionParticipantIds_.isEmpty();
+
                 this->sharedChatSessionParticipants_.clear();
                 this->sharedChatSessionParticipantIds_.clear();
+
+                if (wasInSession)
+                {
+                    this->announceSharedChatParticipants();
+                }
 
                 this->sharedChatStatusChanged.invoke({});
 
@@ -6221,6 +6297,9 @@ void TwitchChannel::refreshSharedChatSessionState()
                         return;
                     }
 
+                    const auto previousIds =
+                        this->sharedChatSessionParticipantIds_;
+
                     this->sharedChatSessionParticipants_.clear();
                     this->sharedChatSessionParticipantIds_.clear();
 
@@ -6236,6 +6315,11 @@ void TwitchChannel::refreshSharedChatSessionState()
                     }
 
                     this->nextSharedChatSessionUpdateTimer_.start();
+
+                    if (this->sharedChatSessionParticipantIds_ != previousIds)
+                    {
+                        this->announceSharedChatParticipants();
+                    }
 
                     this->sharedChatStatusChanged.invoke(
                         this->sharedChatSessionParticipants_);

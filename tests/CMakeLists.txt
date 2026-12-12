@@ -10,6 +10,7 @@ set(test_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/src/ChannelChatters.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/AccessGuard.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/NetworkCommon.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/src/NetworkConfigurationProvider.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/NetworkRequest.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/NetworkResult.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/PotatRequestQueue.cpp
@@ -39,6 +40,7 @@ set(test_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/src/XDGHelper.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/XDGDirectory.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/Selection.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/src/SignalVector.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/TabHistory.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/NotebookTab.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/NotebookTabLayout.cpp # satorino: pure layout math
@@ -46,6 +48,7 @@ set(test_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/src/SplitInput.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/LinkInfo.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/MessageLayout.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/src/MemoryReclaimer.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/MessageSimilarity.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/QMagicEnum.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/ModerationAction.cpp
@@ -76,6 +79,7 @@ set(test_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/src/UtilSerializeList.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/Aliases.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/Settings.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/src/SettingsTransfer.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/HighlightSounds.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/HighlightCommon.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/HighlightOutcome.cpp
@@ -102,6 +106,10 @@ set(test_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/src/SatorinoBadges.cpp # satorino: public supporter badge feed
     ${CMAKE_CURRENT_LIST_DIR}/src/SatorinoStartupUpdate.cpp # satorino: release selection
     ${CMAKE_CURRENT_LIST_DIR}/src/TwitchJoinQueue.cpp # satorino: bounded IRC join retries
+    ${CMAKE_CURRENT_LIST_DIR}/src/Helix.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/src/controllers/plugins/PluginTestApp.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/src/controllers/plugins/LuaUtilitiesTest.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/src/Contributors.cpp
     # Add your new file above this line!
 
     ${CMAKE_CURRENT_LIST_DIR}/src/lib/Snapshot.cpp
@@ -166,9 +174,11 @@ if(USE_PRECOMPILED_HEADERS AND NOT APPLE)
     message(STATUS "Reusing precompiled headers for tests from chatterino-lib")
     target_precompile_headers(${PROJECT_NAME} REUSE_FROM chatterino-lib)
     if (NOT MSVC AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
-        # I know I'm missing something, but CMake doesn't want to
-        # propagate the -pthread flag from the dependencies to this target.
-        # Just force it to do so.
+        # Clang complains about a mismatch between the PCH and the test target
+        # where the PCH has POSIX threads enabled, but the target doesn't.
+        # chatterino-lib already links to `Threads::Threads` and even if the
+        # chatterino-test does the same, CMake doesn't want to add the -pthread
+        # flag. Just force it to do so.
         target_compile_options(${PROJECT_NAME} PRIVATE -pthread)
     endif()
 endif()
@@ -176,6 +186,7 @@ endif()
 set_target_properties(${PROJECT_NAME}
     PROPERTIES
     AUTORCC ON
+    AUTOMOC ON
     )
 
 if (CHATTERINO_STATIC_QT_BUILD)

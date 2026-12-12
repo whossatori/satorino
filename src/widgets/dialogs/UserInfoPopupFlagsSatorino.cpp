@@ -129,7 +129,7 @@ void UserInfoPopup::seedNativeFlagState()
         {
             satorino::observeNativeSuspiciousUser(
                 room, user, state,
-                message.serverReceivedTime.toMSecsSinceEpoch());
+                message.timestamp.toMSecsSinceEpoch());
             break;
         }
     }

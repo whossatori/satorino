@@ -42,7 +42,7 @@ bool replyable(const Message &message, const QDateTime &now)
                 MessageFlag::Timeout, MessageFlag::Whisper,
                 MessageFlag::ModerationAction, MessageFlag::InvalidReplyTarget,
                 MessageFlag::Disabled}) &&
-           message.serverReceivedTime.secsTo(now) <= 24 * 60 * 60;
+           message.timestamp.secsTo(now) <= 24 * 60 * 60;
 }
 
 }  // namespace

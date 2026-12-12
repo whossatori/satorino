@@ -3,7 +3,6 @@
 #include "messages/MessageFlag.hpp"
 #include "providers/twitch/api/HelixEnums.hpp"
 #include "providers/twitch/ChannelPointReward.hpp"
-#include "util/DebugCount.hpp"
 #include "util/QStringHash.hpp"
 
 #include <QColor>
@@ -23,6 +22,11 @@ class MessageElement;
 class MessageThread;
 class TwitchBadge;
 class ScrollbarHighlight;
+struct HighlightMatch;
+
+namespace automod {
+struct ReviewItem;
+}  // namespace automod
 
 enum class MessagePlatform : uint8_t {
     AnyOrTwitch,
@@ -55,8 +59,9 @@ struct Message {
     QString userID;
     QString timeoutUser;
     QString channelName;
+    QString sharedChatSourceId;
     QColor usernameColor;
-    QDateTime serverReceivedTime;
+    QDateTime timestamp;
 
     std::vector<TwitchBadge> twitchBadges;
 
@@ -65,6 +70,13 @@ struct Message {
     QStringList externalBadges;
 
     std::shared_ptr<QColor> highlightColor;
+
+    /// Ranges of messageText to mark when painted, only set for AutoMod
+    /// held messages
+    std::shared_ptr<const std::vector<HighlightMatch>> highlightMatches;
+
+    /// Snapshot of the AutoMod review this message was built from
+    std::shared_ptr<const automod::ReviewItem> autoModReview;
 
     std::shared_ptr<MessageThread> replyThread;
     MessagePtr replyParent;
@@ -92,7 +104,7 @@ struct Message {
         Android,
         // UUID4 (standard) uppercase
         IOS,
-        // [a-z0-9]{8,12}
+        // [a-z0-9]{8,13}
         MobileNew,
         // Does not match any of the known clients
         Abnormal,

@@ -21,7 +21,7 @@ MessagePtrMut mention()
     message->loginName = "somebody";
     message->displayName = "Somebody";
     message->messageText = "@satori hello";
-    message->serverReceivedTime = NOW.addSecs(-10);
+    message->timestamp = NOW.addSecs(-10);
     return message;
 }
 
@@ -159,9 +159,11 @@ TEST(MentionReply, MissingOrPseudochannelOriginIsUnavailable)
 TEST(MentionReply, PreservesStockAgeAndSystemMessageRestrictions)
 {
     auto message = mention();
-    message->serverReceivedTime = NOW.addDays(-1).addSecs(-1);
+    message->timestamp = NOW.addSecs(-24 * 60 * 60);
+    EXPECT_TRUE(mentionReplyTarget(*message, NOW).target);
+    message->timestamp = message->timestamp.addSecs(-1);
     EXPECT_FALSE(mentionReplyTarget(*message, NOW).target);
-    message->serverReceivedTime = NOW;
+    message->timestamp = NOW;
     message->flags.set(MessageFlag::System);
     EXPECT_FALSE(mentionReplyTarget(*message, NOW).target);
     message->flags.unset(MessageFlag::System);

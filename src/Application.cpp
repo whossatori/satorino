@@ -5,6 +5,7 @@
 #include "common/Modes.hpp"
 #include "common/Version.hpp"
 #include "controllers/accounts/AccountController.hpp"
+#include "controllers/automod/AutoModReviewController.hpp"
 #include "controllers/commands/Command.hpp"
 #include "controllers/commands/CommandController.hpp"
 #include "controllers/highlights/HighlightController.hpp"
@@ -81,6 +82,7 @@
 #include "singletons/Updates.hpp"
 #include "singletons/WindowManager.hpp"
 #include "util/Helpers.hpp"
+#include "util/MemoryReclaimer.hpp"
 #include "util/PostToThread.hpp"
 #include "widgets/Notebook.hpp"
 #include "widgets/splits/Split.hpp"
@@ -90,6 +92,7 @@
 #include <QApplication>
 #include <QDateTime>
 #include <QDesktopServices>
+#include <QMessageBox>
 #include <QFontDatabase>
 #include <QTimer>
 #include <QUrl>
@@ -101,6 +104,9 @@ using namespace chatterino;
 
 const QString BTTV_LIVE_UPDATES_URL = "wss://sockets.betterttv.net/ws";
 const QString SEVENTV_EVENTAPI_URL = "wss://events.7tv.io/v3";
+
+// startup parses a lot of emote sets and message history that are freed again
+constexpr auto STARTUP_MEMORY_RELIEF_DELAY = std::chrono::seconds{30};
 
 std::atomic<bool> STOPPED{false};
 std::atomic<bool> ABOUT_TO_QUIT{false};
@@ -225,6 +231,7 @@ Application::Application(Settings &_settings, const Paths &paths,
     , cyexBadges(new CyexBadges)
     , satorinoBadges(new SatorinoBadges)
     , repeatedMessageDetector(new RepeatedMessageDetector)
+    , autoModReview(new automod::AutoModReviewController)
     , seventvPaints(new SeventvPaints)
     , seventvPersonalEmotes(new SeventvPersonalEmotes)
     , userData(new UserDataController(paths))
@@ -265,7 +272,7 @@ void Application::initialize(Settings &settings, const Paths &paths)
     assert(!this->initialized);
 
     // Show changelog
-    if (!this->args_.isFramelessEmbed &&
+    if (!this->args_.isAnyEmbed() &&
         getSettings()->currentVersion.getValue() != "" &&
         getSettings()->currentVersion.getValue() != CHATTERINO_VERSION)
     {
@@ -280,7 +287,7 @@ void Application::initialize(Settings &settings, const Paths &paths)
         }
     }
 
-    if (!this->args_.isFramelessEmbed)
+    if (!this->args_.isAnyEmbed())
     {
         getSettings()->currentVersion.setValue(CHATTERINO_VERSION);
     }
@@ -310,6 +317,8 @@ void Application::initialize(Settings &settings, const Paths &paths)
 
     this->notifications->initialize();
 
+    this->autoModReview->initialize();
+
     this->twitchBadges->loadTwitchBadges();
 
 #ifdef CHATTERINO_HAVE_PLUGINS
@@ -317,7 +326,7 @@ void Application::initialize(Settings &settings, const Paths &paths)
 #endif
 
 #ifndef Q_OS_WIN
-    if (!this->args_.isFramelessEmbed && this->args_.crashRecovery)
+    if (!this->args_.isAnyEmbed() && this->args_.crashRecovery)
     {
         if (auto *selected =
                 this->windows->getMainWindow().getNotebook().getSelectedPage())
@@ -339,7 +348,7 @@ void Application::initialize(Settings &settings, const Paths &paths)
     }
 #endif
 
-    if (!this->args_.isFramelessEmbed)
+    if (!this->args_.isAnyEmbed())
     {
         this->initNm(this->modes_, paths);
     }
@@ -432,12 +441,16 @@ int Application::run()
 {
     this->connect();
 
-    if (!this->args_.isFramelessEmbed)
+    if (!this->args_.isAnyEmbed())
     {
         this->windows->getMainWindow().show();
     }
 
     MoltorinoAuth::scheduleStartupRefresh();
+
+    QTimer::singleShot(STARTUP_MEMORY_RELIEF_DELAY, qApp, [] {
+        requestMemoryPressureRelief();
+    });
 
     return QApplication::exec();
 }
@@ -634,6 +647,14 @@ RepeatedMessageDetector *Application::getRepeatedMessageDetector()
     assert(this->repeatedMessageDetector);
 
     return this->repeatedMessageDetector.get();
+}
+
+automod::AutoModReviewController *Application::getAutoModReview()
+{
+    assertInGuiThread();
+    assert(this->autoModReview);
+
+    return this->autoModReview.get();
 }
 
 IUserDataController *Application::getUserData()

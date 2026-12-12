@@ -70,7 +70,7 @@ bool CommunityGiftBatches::addRecipient(const QString &batchId,
     MessageBuilder builder(systemMessage,
                            "Users gifted: " + batch->names.join(", "),
                            batch->firstRecipientTime.time());
-    builder->serverReceivedTime = batch->firstRecipientTime;
+    builder->timestamp = batch->firstRecipientTime;
     builder->flags.set(MessageFlag::Subscription, MessageFlag::DoNotLog);
     auto updated = builder.release();
     const auto previous = batch->message.lock();
