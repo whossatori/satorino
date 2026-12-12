@@ -73,6 +73,7 @@
 #include <QEasingCurve>
 #include <QGestureEvent>
 #include <QGraphicsBlurEffect>
+#include <QGuiApplication>
 #include <QHash>
 #include <QInputDialog>
 #include <QJsonDocument>

@@ -882,9 +882,9 @@ TEST(IrcMessageHandler, EmotePriorityCanOverrideAndRestoreTaggedTwitchEmote)
     MockApplication app(QString::fromUtf8(SETTINGS_DEFAULT));
     initializeHelix(&app.helix);
     auto channel = std::make_shared<TwitchChannel>("pajlada");
-    const auto emotes = MockEmotes::channel();
-    channel->setBttvEmotes(emotes.bttv);
+    auto emotes = MockEmotes::channel();
     const auto bttvKappa = emotes.bttv->at(EmoteName{u"Kappa"_s});
+    channel->setBttvEmotes(std::move(emotes.bttv));
 
     const QByteArray raw =
         "@emotes=25:0-4;display-name=nerixyz;id=test;user-id=129546453;"
