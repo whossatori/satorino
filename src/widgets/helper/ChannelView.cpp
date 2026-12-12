@@ -8,6 +8,7 @@
 #include "common/Common.hpp"
 #include "common/QLogging.hpp"
 #include "controllers/accounts/AccountController.hpp"
+#include "controllers/automod/AutoModReviewController.hpp"
 #include "controllers/commands/builtin/twitch/Pin.hpp"
 #include "controllers/commands/Command.hpp"
 #include "controllers/commands/CommandController.hpp"
@@ -64,7 +65,6 @@
 #include "widgets/Window.hpp"
 
 #include <magic_enum/magic_enum_flags.hpp>
-#include <QApplication>
 #include <QClipboard>
 #include <QColor>
 #include <QDate>
@@ -74,9 +74,13 @@
 #include <QGestureEvent>
 #include <QGraphicsBlurEffect>
 #include <QHash>
+#include <QInputDialog>
 #include <QJsonDocument>
+#include <QKeyEvent>
+#include <QMenu>
 #include <QMessageBox>
 #include <QPainter>
+#include <QPointer>
 #include <QScreen>
 #include <QSet>
 #include <QStringBuilder>
@@ -1003,6 +1007,92 @@ float getTooltipScale(EmoteTooltipScale emoteTooltipScale)
     }
 }
 
+struct AutoModTimeoutLink {
+    QString key;
+    int seconds = 0;
+};
+
+/// Parses "<review key>\n<seconds>" from an AutoModReviewTimeout link
+std::optional<AutoModTimeoutLink> parseAutoModTimeoutLink(QStringView value)
+{
+    const auto separator = value.lastIndexOf(u'\n');
+    if (separator <= 0)
+    {
+        return std::nullopt;
+    }
+    bool ok = false;
+    const auto seconds = value.sliced(separator + 1).toInt(&ok);
+    if (!ok || seconds <= 0)
+    {
+        return std::nullopt;
+    }
+    return AutoModTimeoutLink{
+        .key = value.first(separator).toString(),
+        .seconds = seconds,
+    };
+}
+
+bool isAutoModReviewActionLink(Link::Type type)
+{
+    switch (type)
+    {
+        case Link::AutoModReviewApprove:
+        case Link::AutoModReviewDeny:
+        case Link::AutoModReviewTimeout:
+        case Link::AutoModReviewBan:
+        case Link::AutoModReviewRetry:
+            return true;
+        default:
+            return false;
+    }
+}
+
+const QString AUTOMOD_REVIEW_REASON = QStringLiteral("AutoMod review");
+
+MessagePtr findReplyTargetInDirection(
+    const std::vector<MessageLayoutPtr> &messages, const MessagePtr &current,
+    ReplyTargetDirection direction)
+{
+    const auto isReplyable = [](const MessageLayoutPtr &layout) {
+        const auto status = layout->getMessagePtr()->isReplyable();
+        return status == Message::ReplyStatus::Replyable ||
+               status == Message::ReplyStatus::ReplyableWithThread;
+    };
+
+    if (current == nullptr)
+    {
+        if (direction == ReplyTargetDirection::Newer)
+        {
+            return nullptr;
+        }
+        const auto target = std::ranges::find_if(messages.rbegin(),
+                                                 messages.rend(), isReplyable);
+        return target == messages.rend() ? nullptr : (*target)->getMessagePtr();
+    }
+
+    const auto currentIt =
+        std::ranges::find_if(messages.rbegin(), messages.rend(),
+                             [&current](const MessageLayoutPtr &layout) {
+                                 return layout->getMessagePtr() == current;
+                             });
+    if (direction == ReplyTargetDirection::Older)
+    {
+        const auto begin = currentIt == messages.rend() ? messages.rbegin()
+                                                        : std::next(currentIt);
+        const auto target =
+            std::ranges::find_if(begin, messages.rend(), isReplyable);
+        return target == messages.rend() ? nullptr : (*target)->getMessagePtr();
+    }
+
+    if (currentIt == messages.rend())
+    {
+        return nullptr;
+    }
+    const auto target =
+        std::ranges::find_if(currentIt.base(), messages.end(), isReplyable);
+    return target == messages.end() ? nullptr : (*target)->getMessagePtr();
+}
+
 }  // namespace
 
 namespace chatterino {
@@ -1092,6 +1182,94 @@ ChannelView::ChannelView(InternalCtor /*tag*/, QWidget *parent, Split *split,
                                     getSettings()->overlayBackgroundOpacity);
     this->messagePreferences_.connectSettings(getSettings(),
                                               this->signalHolder_);
+
+    if (auto *review = getApp()->getAutoModReview())
+    {
+        getSettings()->autoModReviewShowContext.connect(
+            [this](bool enabled, auto) {
+                if (!this->isAutoModReviewChannel())
+                {
+                    return;
+                }
+                if (enabled && !this->autoModReviewSelectedKey_.isEmpty())
+                {
+                    if (auto *review = getApp()->getAutoModReview())
+                    {
+                        review->ensureContext(this->autoModReviewSelectedKey_);
+                    }
+                }
+                this->queueLayout();
+            },
+            this->signalHolder_, false);
+
+        this->signalHolder_.managedConnect(
+            review->itemAdded, [this](const QString &) {
+                if (this->isAutoModReviewChannel() && this->isVisible() &&
+                    this->autoModReviewSelectedKey_.isEmpty())
+                {
+                    this->selectAutoModReview(1, true);
+                }
+            });
+        this->signalHolder_.managedConnect(
+            review->itemChanged, [this, review](const QString &key) {
+                if (!this->isAutoModReviewChannel())
+                {
+                    return;
+                }
+                if (!this->isVisible())
+                {
+                    this->autoModReviewDirty_ = true;
+                    return;
+                }
+                const auto *item = review->find(key);
+                if (item == nullptr)
+                {
+                    return;
+                }
+
+                // resolved reviews leave the queue
+                const auto current = this->underlyingChannel_->findMessageByID(
+                    QStringLiteral("automod_") + item->messageID);
+                const bool shouldBeVisible =
+                    current && this->shouldIncludeMessage(current);
+                if (this->isAutoModReviewVisible(key) != shouldBeVisible)
+                {
+                    this->refilterAutoModQueue();
+                }
+
+                if (this->autoModReviewSelectedKey_ == key &&
+                    item->state != automod::ReviewState::Approving &&
+                    item->state != automod::ReviewState::Denying &&
+                    !item->secondaryInProgress && !automod::isActionable(*item))
+                {
+                    if (!this->selectAutoModReview(1, true))
+                    {
+                        this->setAutoModReviewSelectedKey({});
+                    }
+                }
+            });
+        this->signalHolder_.managedConnect(
+            review->itemRemoved, [this](const QString &key) {
+                if (this->autoModReviewSelectedKey_ == key)
+                {
+                    this->autoModReviewSelectedKey_.clear();
+                }
+                if (!this->isAutoModReviewChannel())
+                {
+                    return;
+                }
+                if (!this->isVisible())
+                {
+                    this->autoModReviewDirty_ = true;
+                    return;
+                }
+                this->refilterAutoModQueue();
+                if (this->autoModReviewSelectedKey_.isEmpty())
+                {
+                    this->selectAutoModReview(1, true);
+                }
+            });
+    }
 }
 
 void ChannelView::initializeLayout()
@@ -1124,6 +1302,10 @@ void ChannelView::initializeScrollbar()
             this->layoutQueued_ = true;
         }
     });
+
+    std::ignore = this->scrollBar_->getDesiredValueChanged().connect([this] {
+        this->updateReplyNavigationScrollState();
+    });
 }
 
 void ChannelView::initializeSignals()
@@ -1136,6 +1318,7 @@ void ChannelView::initializeSignals()
 
     getSettings()->showLastMessageIndicator.connect(
         [this](auto, auto) {
+            this->updateScrollbarLastMessageMarker(this->getMessagesSnapshot());
             this->update();
         },
         this->signalHolder_);
@@ -1192,11 +1375,25 @@ Split *ChannelView::findParentSplit() const
     }
 
     auto *searchPopup = dynamic_cast<SearchPopup *>(this->parentWidget());
-    if (!searchPopup)
+    if (searchPopup)
     {
-        return nullptr;
+        return dynamic_cast<Split *>(searchPopup->parentWidget());
     }
-    return dynamic_cast<Split *>(searchPopup->parentWidget());
+
+    if (this->parentWidget() != nullptr)
+    {
+        if (this->parentWidget()->parentWidget() != nullptr)
+        {
+            auto *userInfoPopup = dynamic_cast<UserInfoPopup *>(
+                this->parentWidget()->parentWidget()->parentWidget());
+            if (userInfoPopup != nullptr)
+            {
+                split = userInfoPopup->getSplit();
+            }
+        }
+    }
+
+    return split;
 }
 
 bool ChannelView::pausable() const
@@ -1479,10 +1676,22 @@ void ChannelView::queueLayout(bool disableAnimation)
 
 void ChannelView::showEvent(QShowEvent * /*event*/)
 {
+    const bool isAutoMod = this->isAutoModReviewChannel();
+    if (isAutoMod && this->autoModReviewDirty_)
+    {
+        this->autoModReviewDirty_ = false;
+        this->refilterAutoModQueue();
+    }
+
     if (this->layoutQueued_)
     {
         this->performLayout(/*causedByScrollbar=*/false,
                             /*disableAnimation=*/true);
+    }
+
+    if (isAutoMod && this->autoModReviewSelectedKey_.isEmpty())
+    {
+        this->selectAutoModReview(1, true);
     }
 }
 
@@ -1499,11 +1708,18 @@ void ChannelView::performLayout(bool causedByScrollbar, bool disableAnimation)
         this->scrollBar_->isAtBottom() ||
         (!this->scrollBar_->isVisible() && !causedByScrollbar);
 
+    // Do not follow new messages while navigating reply targets
+    if (this->replyNavigationTarget_ != nullptr)
+    {
+        this->showingLatestMessages_ = false;
+    }
+
     /// Layout visible messages
     this->layoutVisibleMessages(messages);
 
     /// Update scrollbar
     this->updateScrollbar(messages, causedByScrollbar, disableAnimation);
+    this->updateScrollbarLastMessageMarker(messages);
 
     this->goToBottom_->setVisible(this->enableScrollingToBottom_ &&
                                   this->scrollBar_->isVisible() &&
@@ -1532,25 +1748,8 @@ void ChannelView::layoutVisibleMessages(
             const auto &message = messages[i];
 
             redrawRequired |= message->layout(
-                {
-                    .messageColors = this->messageColors_,
-                    .flags = layoutFlags,
-                    .width = layoutWidth,
-                    .scale = this->scale(),
-                    .imageScale = this->overrideImageScale_.value_or(
-                        this->scale() *
-                        static_cast<float>(this->devicePixelRatio())),
-                    .emoteScale =
-                        this->overrideEmoteScale_.value_or(this->scale()),
-                    .badgeScale =
-                        this->overrideBadgeScale_.value_or(this->scale()),
-                    .centerBadges = this->centerBadges_,
-                    .selectedChannel = selectedChannel,
-                    .message = *message->getMessage(),
-                    .localFlagChannel = this->sourceChannel_
-                                            ? this->sourceChannel_.get()
-                                            : this->underlyingChannel_.get(),
-                },
+                this->makeLayoutContext(*message->getMessage(), layoutFlags,
+                                        selectedChannel, layoutWidth),
                 this->bufferInvalidationQueued_);
 
             y += message->getHeight();
@@ -1591,25 +1790,8 @@ void ChannelView::updateScrollbar(const std::vector<MessageLayoutPtr> &messages,
     {
         auto *message = messages[i].get();
 
-        message->layout(
-            {
-                .messageColors = this->messageColors_,
-                .flags = flags,
-                .width = layoutWidth,
-                .scale = this->scale(),
-                .imageScale = this->overrideImageScale_.value_or(
-                    this->scale() *
-                    static_cast<float>(this->devicePixelRatio())),
-                .emoteScale = this->overrideEmoteScale_.value_or(this->scale()),
-                .badgeScale = this->overrideBadgeScale_.value_or(this->scale()),
-                .centerBadges = this->centerBadges_,
-                .selectedChannel = selectedChannel,
-                .message = *message->getMessage(),
-                .localFlagChannel = this->sourceChannel_
-                                        ? this->sourceChannel_.get()
-                                        : this->underlyingChannel_.get(),
-            },
-            false);
+        message->layoutForMeasurement(this->makeLayoutContext(
+            *message->getMessage(), flags, selectedChannel, layoutWidth));
 
         h -= message->getHeight();
 
@@ -1653,13 +1835,36 @@ void ChannelView::setVerticalOffset(int offset)
     }
 }
 
+void ChannelView::updateScrollbarLastMessageMarker(
+    const std::vector<MessageLayoutPtr> &messages)
+{
+    std::optional<qreal> markerPosition = std::nullopt;
+
+    if (getSettings()->showLastMessageIndicator &&
+        this->scrollBar_->isVisible() && this->lastReadMessage_)
+    {
+        const auto it = std::ranges::find(messages, this->lastReadMessage_);
+
+        if (it != messages.end())
+        {
+            // Draw the marker on the bottom edge of the message
+            markerPosition.emplace(
+                static_cast<qreal>(std::distance(messages.begin(), it) + 1));
+        }
+    }
+
+    this->scrollBar_->setLastMessageMarker(markerPosition);
+}
+
 void ChannelView::clearMessages()
 {
     // Clear all stored messages in this chat widget
     this->messages_.clear();
     this->snapshotDirty_ = true;
     this->nukePreviewMessageIds_.clear();
+    this->lastReadMessage_.reset();
     this->scrollBar_->clearHighlights();
+    this->scrollBar_->setLastMessageMarker(std::nullopt);
     this->scrollBar_->resetBounds();
     this->scrollBar_->setMaximum(0);
     this->scrollBar_->setMinimum(0);
@@ -1702,6 +1907,13 @@ QString ChannelView::getSelectedText()
     for (auto msg = indexStart; msg <= indexEnd; msg++)
     {
         MessageLayoutPtr layout = messagesSnapshot[msg];
+        // messages that left the screen don't keep their elements around
+        const bool hadCache = layout->hasCache();
+        if (!hadCache)
+        {
+            this->relayoutMessage(*layout);
+        }
+
         auto from = msg == selection.selectionMin.messageIndex
                         ? selection.selectionMin.charIndex
                         : 0;
@@ -1710,6 +1922,11 @@ QString ChannelView::getSelectedText()
                       : layout->getLastCharacterIndex() + 1;
 
         layout->addSelectionText(result, from, to);
+
+        if (!hadCache)
+        {
+            layout->deleteCache();
+        }
 
         if (msg != indexEnd)
         {
@@ -1897,7 +2114,13 @@ std::pair<Channel *, MessageElementFlags> ChannelView::getMultiChannelInfo()
 {
     Channel *selectedChannel = this->underlyingChannel_.get();
     MessageElementFlags flags{};
-    if (auto *mc = dynamic_cast<MultiChannel *>(selectedChannel))
+    auto *mc = dynamic_cast<MultiChannel *>(selectedChannel);
+    if (!mc)
+    {
+        // Views like the search popup show copies of a multi-channel's messages
+        mc = dynamic_cast<MultiChannel *>(this->sourceChannel_.get());
+    }
+    if (mc)
     {
         const auto *active = mc->activeChannel();
         if (active)
@@ -2167,6 +2390,18 @@ void ChannelView::setFilters(const QList<QUuid> &ids)
     this->updateID();
 }
 
+void ChannelView::setMessagePredicate(
+    std::function<bool(const MessagePtr &)> predicate)
+{
+    this->messagePredicate_ = std::move(predicate);
+
+    // replay the underlying channel so already shown messages get refiltered
+    if (auto underlying = this->underlyingChannel_)
+    {
+        this->setChannel(underlying);
+    }
+}
+
 QList<QUuid> ChannelView::getFilterIds() const
 {
     if (!this->channelFilters_)
@@ -2184,6 +2419,10 @@ FilterSetPtr ChannelView::getFilterSet() const
 
 bool ChannelView::shouldIncludeMessage(const MessagePtr &m) const
 {
+    if (this->messagePredicate_ && !this->messagePredicate_(m))
+    {
+        return false;
+    }
     if (this->channelFilters_)
     {
         if (getSettings()->excludeUserMessagesFromFilter &&
@@ -2439,6 +2678,7 @@ void ChannelView::updateLastReadMessage()
         this->lastReadMessage_ = *lastMessage;
     }
 
+    this->updateScrollbarLastMessageMarker(this->getMessagesSnapshot());
     this->update();
 }
 
@@ -2646,6 +2886,97 @@ void ChannelView::scrollToMessageLayout(MessageLayout *layout,
     }
 }
 
+void ChannelView::setReplyNavigationTarget(const MessagePtr &target)
+{
+    if (this->replyNavigationTarget_ == target)
+    {
+        return;
+    }
+
+    const bool returnToLatestMessages =
+        target == nullptr && this->replyNavigationTarget_ != nullptr &&
+        this->returnToLatestMessagesAfterReplyNavigation_;
+    ++this->replyNavigationRevealGeneration_;
+    this->replyNavigationTarget_ = target;
+    this->revealReplyNavigationTarget_ = target != nullptr;
+    this->queueUpdate();
+
+    if (target == nullptr)
+    {
+        this->returnToLatestMessagesAfterReplyNavigation_ = false;
+        if (returnToLatestMessages)
+        {
+            QTimer::singleShot(0, this, [this] {
+                if (this->replyNavigationTarget_ == nullptr)
+                {
+                    this->scrollBar_->scrollToBottom(
+                        getSettings()
+                            ->enableSmoothScrollingNewMessages.getValue());
+                }
+            });
+        }
+        return;
+    }
+}
+
+void ChannelView::clearReplyNavigationTarget()
+{
+    this->setReplyNavigationTarget(nullptr);
+}
+
+void ChannelView::updateReplyNavigationScrollState()
+{
+    if (this->replyNavigationTarget_ == nullptr ||
+        this->scrollingToReplyNavigationTarget_)
+    {
+        return;
+    }
+
+    ++this->replyNavigationRevealGeneration_;
+    this->revealReplyNavigationTarget_ = false;
+    this->returnToLatestMessagesAfterReplyNavigation_ =
+        this->scrollBar_->getDesiredValue() >= this->scrollBar_->getBottom();
+}
+
+qreal ChannelView::scrollPositionForReplyTarget(
+    const std::vector<MessageLayoutPtr> &messages, size_t targetIndex,
+    int visibleHeight)
+{
+    auto remainingHeight = visibleHeight;
+    while (targetIndex > 0)
+    {
+        const auto height = std::max(1, messages[targetIndex]->getHeight());
+        if (remainingHeight < height)
+        {
+            break;
+        }
+        remainingHeight -= height;
+        --targetIndex;
+    }
+
+    const auto height = std::max(1, messages[targetIndex]->getHeight());
+    const auto fraction = std::clamp(
+        1.0 - (static_cast<qreal>(remainingHeight) / height), 0.0, 1.0);
+    return this->scrollBar_->getMinimum() + static_cast<qreal>(targetIndex) +
+           fraction;
+}
+
+void ChannelView::queueReplyNavigationTargetScroll(qreal position)
+{
+    this->revealReplyNavigationTarget_ = false;
+    const auto generation = ++this->replyNavigationRevealGeneration_;
+    QTimer::singleShot(0, this, [this, generation, position] {
+        if (this->replyNavigationTarget_ == nullptr ||
+            generation != this->replyNavigationRevealGeneration_)
+        {
+            return;
+        }
+        this->scrollingToReplyNavigationTarget_ = true;
+        this->scrollBar_->setDesiredValue(position);
+        this->scrollingToReplyNavigationTarget_ = false;
+    });
+}
+
 void ChannelView::paintEvent(QPaintEvent *event)
 {
     //    BenchmarkGuard benchmark("paint");
@@ -2711,6 +3042,7 @@ void ChannelView::drawMessages(QPainter &painter, const QRegion &area)
     if (start >= messagesSnapshot.size())
     {
         this->animationRegion_ = {};
+        this->clearMessageCaches();
         return;
     }
 
@@ -2736,7 +3068,6 @@ void ChannelView::drawMessages(QPainter &painter, const QRegion &area)
         .preferences = messagePreferences,
 
         .canvasWidth = this->width(),
-        .isWindowFocused = this->window() == QApplication::activeWindow(),
         .isMentions = this->underlyingChannel_ ==
                       getApp()->getTwitch()->getMentionsChannel(),
 
@@ -2750,12 +3081,41 @@ void ChannelView::drawMessages(QPainter &painter, const QRegion &area)
         .tintByPlatform = tintByPlatform,
     };
     bool showLastMessageIndicator = getSettings()->showLastMessageIndicator;
+    bool replyNavigationTargetFound = false;
+    std::optional<qreal> replyNavigationTargetScrollPosition;
 
     QRegion animationRegion;
 
     for (; ctx.messageIndex < messagesSnapshot.size(); ++ctx.messageIndex)
     {
         MessageLayout *layout = messagesSnapshot[ctx.messageIndex].get();
+
+        // If we have selected a new reply target with reply navigation hotkeys,
+        // check whether it needs to be revealed
+        if (this->revealReplyNavigationTarget_ &&
+            layout->getMessagePtr() == this->replyNavigationTarget_)
+        {
+            replyNavigationTargetFound = true;
+            const auto visibleBottom = this->goToBottom_->isVisible()
+                                           ? this->goToBottom_->geometry().top()
+                                           : this->height();
+            const auto targetHeight = layout->getHeight();
+
+            // Align targets above the view and oversized targets to the top.
+            if (ctx.y < 0 || (targetHeight > visibleBottom && ctx.y != 0))
+            {
+                replyNavigationTargetScrollPosition =
+                    this->scrollBar_->getMinimum() +
+                    static_cast<qreal>(ctx.messageIndex);
+            }
+            else if (targetHeight <= visibleBottom &&
+                     ctx.y + targetHeight > visibleBottom)
+            {
+                replyNavigationTargetScrollPosition =
+                    this->scrollPositionForReplyTarget(
+                        messagesSnapshot, ctx.messageIndex, visibleBottom);
+            }
+        }
 
         if (showLastMessageIndicator)
         {
@@ -2764,6 +3124,13 @@ void ChannelView::drawMessages(QPainter &painter, const QRegion &area)
         else
         {
             ctx.isLastReadMessage = false;
+        }
+
+        if (!layout->hasCache())
+        {
+            // visible messages are laid out before painting, this only
+            // catches paths that paint a freed message without doing so
+            this->relayoutMessage(*layout);
         }
 
         const QRect messageRect{0, ctx.y, layout->getWidth(),
@@ -2805,6 +3172,22 @@ void ChannelView::drawMessages(QPainter &painter, const QRegion &area)
                     this->highlightedMessage_ = nullptr;
                 }
             }
+
+            // Outline the target selected through reply hotkey navigation
+            if (layout->getMessagePtr() == this->replyNavigationTarget_)
+            {
+                const auto penWidth = std::max(1.0, 2.0 * this->scale());
+                painter.save();
+                painter.setPen(QPen(this->theme->accent, penWidth));
+                painter.setBrush(Qt::NoBrush);
+                painter.drawRect(QRectF{
+                    penWidth / 2,
+                    ctx.y + (penWidth / 2),
+                    layout->getWidth() - penWidth,
+                    layout->getHeight() - penWidth,
+                });
+                painter.restore();
+            }
         }
 
         ctx.y += layout->getHeight();
@@ -2838,7 +3221,7 @@ void ChannelView::drawMessages(QPainter &painter, const QRegion &area)
     }
 
     // remove messages that are on screen
-    // the messages that are left at the end get their buffers reset
+    // the messages that are left at the end get their caches freed
     for (size_t i = start; i < messagesSnapshot.size(); ++i)
     {
         auto it = this->messagesOnScreen_.find(messagesSnapshot[i]);
@@ -2846,15 +3229,16 @@ void ChannelView::drawMessages(QPainter &painter, const QRegion &area)
         {
             this->messagesOnScreen_.erase(it);
         }
+
+        // stop at the last visible message, so messages that scrolled out
+        // at the bottom are freed too
+        if (messagesSnapshot[i].get() == end)
+        {
+            break;
+        }
     }
 
-    // delete the message buffers that aren't on screen
-    for (const std::shared_ptr<MessageLayout> &item : this->messagesOnScreen_)
-    {
-        item->deleteBuffer();
-    }
-
-    this->messagesOnScreen_.clear();
+    this->clearMessageCaches();
 
     // add all messages on screen to the map
     for (size_t i = start; i < messagesSnapshot.size(); ++i)
@@ -2866,6 +3250,36 @@ void ChannelView::drawMessages(QPainter &painter, const QRegion &area)
         if (layout.get() == end)
         {
             break;
+        }
+    }
+
+    // If we have a reply navigation target to reveal, do it after drawing so
+    // the scrollbar is not changed while iterating over message layouts
+    if (!this->revealReplyNavigationTarget_)
+    {
+        return;
+    }
+
+    this->revealReplyNavigationTarget_ = false;
+    if (replyNavigationTargetScrollPosition)
+    {
+        this->queueReplyNavigationTargetScroll(
+            *replyNavigationTargetScrollPosition);
+    }
+    else if (this->replyNavigationTarget_ != nullptr &&
+             !replyNavigationTargetFound)
+    {
+        // The target is outside the drawn range, so align it to the top
+        const auto target = std::ranges::find_if(
+            messagesSnapshot, [this](const MessageLayoutPtr &layout) {
+                return layout->getMessagePtr() == this->replyNavigationTarget_;
+            });
+        if (target != messagesSnapshot.end())
+        {
+            const auto targetIndex = static_cast<qreal>(
+                std::distance(messagesSnapshot.begin(), target));
+            this->queueReplyNavigationTargetScroll(
+                this->scrollBar_->getMinimum() + targetIndex);
         }
     }
 }
@@ -2927,28 +3341,10 @@ void ChannelView::wheelEvent(QWheelEvent *event)
                 }
                 else
                 {
-                    snapshot[i - 1]->layout(
-                        {
-                            .messageColors = this->messageColors_,
-                            .flags = flags,
-                            .width = this->getLayoutWidth(),
-                            .scale = this->scale(),
-                            .imageScale = this->overrideImageScale_.value_or(
-                                this->scale() *
-                                static_cast<float>(this->devicePixelRatio())),
-                            .emoteScale = this->overrideEmoteScale_.value_or(
-                                this->scale()),
-                            .badgeScale = this->overrideBadgeScale_.value_or(
-                                this->scale()),
-                            .centerBadges = this->centerBadges_,
-                            .selectedChannel = selectedChannel,
-                            .message = *snapshot[i - 1]->getMessage(),
-                            .localFlagChannel =
-                                this->sourceChannel_
-                                    ? this->sourceChannel_.get()
-                                    : this->underlyingChannel_.get(),
-                        },
-                        false);
+                    snapshot[i - 1]->layoutForMeasurement(
+                        this->makeLayoutContext(*snapshot[i - 1]->getMessage(),
+                                                flags, selectedChannel,
+                                                this->getLayoutWidth()));
                     scrollFactor = 1;
                     currentScrollLeft = snapshot[i - 1]->getHeight();
                 }
@@ -2981,28 +3377,10 @@ void ChannelView::wheelEvent(QWheelEvent *event)
                 }
                 else
                 {
-                    snapshot[i + 1]->layout(
-                        {
-                            .messageColors = this->messageColors_,
-                            .flags = flags,
-                            .width = this->getLayoutWidth(),
-                            .scale = this->scale(),
-                            .imageScale = this->overrideImageScale_.value_or(
-                                this->scale() *
-                                static_cast<float>(this->devicePixelRatio())),
-                            .emoteScale = this->overrideEmoteScale_.value_or(
-                                this->scale()),
-                            .badgeScale = this->overrideBadgeScale_.value_or(
-                                this->scale()),
-                            .centerBadges = this->centerBadges_,
-                            .selectedChannel = selectedChannel,
-                            .message = *snapshot[i + 1]->getMessage(),
-                            .localFlagChannel =
-                                this->sourceChannel_
-                                    ? this->sourceChannel_.get()
-                                    : this->underlyingChannel_.get(),
-                        },
-                        false);
+                    snapshot[i + 1]->layoutForMeasurement(
+                        this->makeLayoutContext(*snapshot[i + 1]->getMessage(),
+                                                flags, selectedChannel,
+                                                this->getLayoutWidth()));
 
                     scrollFactor = 1;
                     currentScrollLeft = snapshot[i + 1]->getHeight();
@@ -3029,8 +3407,25 @@ void ChannelView::leaveEvent(QEvent * /*event*/)
     this->unpause(PauseReason::Mouse);
 }
 
+void ChannelView::keyPressEvent(QKeyEvent *event)
+{
+    if (this->handleAutoModReviewKey(event))
+    {
+        event->accept();
+        return;
+    }
+    BaseWidget::keyPressEvent(event);
+}
+
 bool ChannelView::event(QEvent *event)
 {
+    if (event->type() == QEvent::ShortcutOverride &&
+        this->handleAutoModReviewKey(static_cast<QKeyEvent *>(event)))
+    {
+        event->accept();
+        return true;
+    }
+
     if (event->type() == QEvent::Gesture)
     {
         if (const auto *gestureEvent = dynamic_cast<QGestureEvent *>(event))
@@ -3170,11 +3565,32 @@ void ChannelView::mouseMoveEvent(QMouseEvent *event)
         dynamic_cast<const EmoteLinkElement *>(element);
     const auto *layeredEmoteElement =
         dynamic_cast<const LayeredEmoteElement *>(element);
-    bool isNotEmote = emoteElement == nullptr && emoteLinkElement == nullptr &&
-                      layeredEmoteElement == nullptr;
+    const auto *scalingImageElement =
+        dynamic_cast<const ScalingImageElement *>(element);
+    bool isEmoteOrTwitchGif =
+        emoteElement != nullptr || emoteLinkElement != nullptr ||
+        layeredEmoteElement != nullptr ||
+        (scalingImageElement != nullptr &&
+         element->getFlags().has(MessageElementFlag::TwitchGif));
 
-    if (element->getTooltip().isEmpty() ||
-        (isLinkValid && isNotEmote && !getSettings()->linkInfoTooltip))
+    // text flagged by AutoMod explains why it was flagged
+    const auto fragmentTooltip =
+        hoverLayoutElement->getFragmentTooltip(relativePos);
+    if (!fragmentTooltip.isEmpty())
+    {
+        this->tooltipWidget_->setOne(TooltipEntry{
+            .image = nullptr,
+            .text = fragmentTooltip,
+        });
+        this->tooltipWidget_->moveTo(
+            event->globalPosition().toPoint() + QPoint(16, 16),
+            widgets::BoundsChecking::CursorPosition);
+        this->tooltipWidget_->setWordWrap(true);
+        this->tooltipWidget_->show();
+    }
+    else if (element->getTooltip().isEmpty() ||
+             (isLinkValid && !isEmoteOrTwitchGif &&
+              !getSettings()->linkInfoTooltip))
     {
         this->tooltipWidget_->hide();
     }
@@ -3358,6 +3774,24 @@ void ChannelView::mousePressEvent(QMouseEvent *event)
             this->setSelection(selectionItem, selectionItem);
         }
         return;
+    }
+
+    // clicking a review in /automod selects it. Pressing one of its action
+    // links doesn't, selecting expands the review and would move the link
+    // away before the click is released.
+    if (event->button() == Qt::LeftButton && this->isAutoModReviewChannel() &&
+        layout->getMessage()->autoModReview)
+    {
+        const auto *pressed = layout->getElementAt(relativePos);
+        const bool pressedAction =
+            pressed != nullptr &&
+            isAutoModReviewActionLink(pressed->getLink().type) &&
+            !getSettings()->linksDoubleClickOnly;
+        if (!pressedAction)
+        {
+            this->setAutoModReviewSelectedKey(
+                layout->getMessage()->autoModReview->key);
+        }
     }
 
     // check if message is collapsed
@@ -3832,21 +4266,23 @@ void ChannelView::addMessageContextMenuItems(QMenu *menu,
         });
     }
 
-    menu->addAction("Copy &message", [layout] {
-        QString copyString;
-        layout->addSelectionText(copyString, 0, INT_MAX,
-                                 CopyMode::OnlyTextAndEmotes);
+    // build the text now, the message may have left the screen and freed its
+    // elements by the time an action is picked
+    QString messageCopyString;
+    layout->addSelectionText(messageCopyString, 0, INT_MAX,
+                             CopyMode::OnlyTextAndEmotes);
+    menu->addAction("Copy &message",
+                    [copyString = std::move(messageCopyString)] {
+                        crossPlatformCopy(copyString);
+                    });
 
-        crossPlatformCopy(copyString);
-    });
-
-    menu->addAction("Copy &full message", [layout] {
-        QString copyString;
-        layout->addSelectionText(copyString, 0, INT_MAX,
-                                 CopyMode::EverythingButReplies);
-
-        crossPlatformCopy(copyString);
-    });
+    QString fullMessageCopyString;
+    layout->addSelectionText(fullMessageCopyString, 0, INT_MAX,
+                             CopyMode::EverythingButReplies);
+    menu->addAction("Copy &full message",
+                    [copyString = std::move(fullMessageCopyString)] {
+                        crossPlatformCopy(copyString);
+                    });
 
     auto contextMessage = layout->getMessagePtr();
     if (contextMessage->translatedFrom != nullptr)
@@ -4100,20 +4536,19 @@ void ChannelView::addMessageContextMenuItems(QMenu *menu,
     const auto msg = layout->getMessage();
     if (!msg->channelName.isEmpty())
     {
-        menu->addAction(
-            "Open in &logs",
-            [messageID = msg->id, channelName = msg->channelName,
-             dateTime = QDateTime(msg->serverReceivedTime).toUTC()] {
-                QString logsDate = dateTime.toString("yyyy-MM-dd");
-                QString logsJumpHash =
-                    messageID.isEmpty()
-                        ? dateTime.toString("yyyy-MM-ddTHH:mm:ssZ")
-                        : messageID;
+        menu->addAction("Open in &logs",
+                        [messageID = msg->id, channelName = msg->channelName,
+                         dateTime = QDateTime(msg->timestamp).toUTC()] {
+                            QString logsDate = dateTime.toString("yyyy-MM-dd");
+                            QString logsJumpHash =
+                                messageID.isEmpty()
+                                    ? dateTime.toString("yyyy-MM-ddTHH:mm:ssZ")
+                                    : messageID;
 
-                QDesktopServices::openUrl(
-                    QUrl(u"https://lurkology.com/logs?c=" % channelName %
-                         u"&d=" % logsDate % u"#" % logsJumpHash));
-            });
+                            QDesktopServices::openUrl(QUrl(
+                                u"https://lurkology.com/logs?c=" % channelName %
+                                u"&d=" % logsDate % u"#" % logsJumpHash));
+                        });
     }
 }
 
@@ -4367,12 +4802,28 @@ void ChannelView::mouseDoubleClickEvent(QMouseEvent *event)
 
 void ChannelView::hideEvent(QHideEvent * /*event*/)
 {
+    this->clearMessageCaches();
+    // showEvent lays the visible messages out again
+    this->layoutQueued_ = true;
+}
+
+void ChannelView::clearMessageCaches()
+{
     for (const auto &layout : this->messagesOnScreen_)
     {
-        layout->deleteBuffer();
+        layout->deleteCache();
     }
 
     this->messagesOnScreen_.clear();
+}
+
+void ChannelView::relayoutMessage(MessageLayout &layout)
+{
+    auto [selectedChannel, mcFlags] = this->getMultiChannelInfo();
+    layout.layout(this->makeLayoutContext(
+                      *layout.getMessage(), this->getFlags() | mcFlags,
+                      selectedChannel, this->getLayoutWidth()),
+                  false);
 }
 
 void ChannelView::showUserInfoPopup(const QString &userName,
@@ -4422,6 +4873,411 @@ void ChannelView::showUserInfoPopup(const QString &userName,
     userPopup->moveTo(QCursor::pos() - offset,
                       widgets::BoundsChecking::CursorPosition);
     userPopup->show();
+}
+
+bool ChannelView::isAutoModReviewChannel() const
+{
+    return this->underlyingChannel_ != nullptr &&
+           this->underlyingChannel_->getType() == Channel::Type::TwitchAutomod;
+}
+
+bool ChannelView::isSelectedAutoModReview(const Message &message) const
+{
+    return message.autoModReview != nullptr &&
+           !this->autoModReviewSelectedKey_.isEmpty() &&
+           message.autoModReview->key == this->autoModReviewSelectedKey_ &&
+           this->isAutoModReviewChannel();
+}
+
+bool ChannelView::isAutoModReviewVisible(const QString &key)
+{
+    const auto &snapshot = this->getMessagesSnapshot();
+    return std::ranges::any_of(snapshot, [&key](const auto &layout) {
+        const auto *message = layout->getMessage();
+        return message != nullptr && message->autoModReview &&
+               message->autoModReview->key == key;
+    });
+}
+
+void ChannelView::refilterAutoModQueue()
+{
+    if (this->underlyingChannel_ == nullptr)
+    {
+        return;
+    }
+    // replaying the channel runs every message through the predicate again
+    auto underlying = this->underlyingChannel_;
+    this->setChannel(underlying);
+    if (!this->autoModReviewSelectedKey_.isEmpty() &&
+        !this->isAutoModReviewVisible(this->autoModReviewSelectedKey_))
+    {
+        this->setAutoModReviewSelectedKey({});
+    }
+}
+
+const QString &ChannelView::autoModReviewSelectedKey() const
+{
+    return this->autoModReviewSelectedKey_;
+}
+
+void ChannelView::setAutoModReviewSelectedKey(QString key)
+{
+    if (this->autoModReviewSelectedKey_ == key)
+    {
+        return;
+    }
+    this->autoModReviewSelectedKey_ = std::move(key);
+    this->queueLayout();
+    this->update();
+
+    if (this->autoModReviewSelectedKey_.isEmpty())
+    {
+        return;
+    }
+
+    // earlier messages are only looked up once a review is looked at
+    const auto selectedKey = this->autoModReviewSelectedKey_;
+    QTimer::singleShot(0, this, [this, selectedKey] {
+        if (this->autoModReviewSelectedKey_ != selectedKey ||
+            !getSettings()->autoModReviewShowContext)
+        {
+            return;
+        }
+        if (auto *review = getApp()->getAutoModReview())
+        {
+            review->ensureContext(selectedKey);
+        }
+    });
+
+    if (!this->scrollBar_->isVisible())
+    {
+        return;
+    }
+
+    // keep the selection on screen without jumping when it already is
+    const auto &snapshot = this->getMessagesSnapshot();
+    for (size_t index = 0; index < snapshot.size(); ++index)
+    {
+        const auto *message = snapshot[index]->getMessage();
+        if (message == nullptr || !message->autoModReview ||
+            message->autoModReview->key != selectedKey)
+        {
+            continue;
+        }
+
+        const auto minimum = this->scrollBar_->getMinimum();
+        const auto top = this->scrollBar_->getDesiredValue() - minimum;
+        const auto page = this->scrollBar_->getPageSize();
+        const auto position = static_cast<qreal>(index);
+        if (position < top)
+        {
+            this->scrollBar_->setDesiredValue(minimum + position);
+        }
+        else if (position + 1 > top + page)
+        {
+            this->scrollBar_->setDesiredValue(minimum + position + 1 - page);
+        }
+        break;
+    }
+}
+
+bool ChannelView::selectAutoModReview(int direction, bool actionableOnly)
+{
+    if (!this->isAutoModReviewChannel())
+    {
+        return false;
+    }
+
+    auto *review = getApp()->getAutoModReview();
+    const auto &snapshot = this->getMessagesSnapshot();
+    QVector<QString> keys;
+    QSet<QString> seenKeys;
+    for (const auto &layout : snapshot)
+    {
+        const auto *message = layout->getMessage();
+        if (message == nullptr || !message->autoModReview ||
+            seenKeys.contains(message->autoModReview->key))
+        {
+            continue;
+        }
+        const auto *item = review != nullptr
+                               ? review->find(message->autoModReview->key)
+                               : nullptr;
+        if (actionableOnly &&
+            (item == nullptr || !automod::isActionable(*item)))
+        {
+            continue;
+        }
+        seenKeys.insert(message->autoModReview->key);
+        keys.push_back(message->autoModReview->key);
+    }
+    if (keys.isEmpty())
+    {
+        return false;
+    }
+
+    auto index = keys.indexOf(this->autoModReviewSelectedKey_);
+    if (index < 0 && actionableOnly)
+    {
+        // the newest review sits next to where the view follows chat
+        this->setAutoModReviewSelectedKey(keys.back());
+        return true;
+    }
+    if (index < 0)
+    {
+        index = direction < 0 ? 0 : -1;
+    }
+    const auto count = keys.size();
+    index = (index + (direction < 0 ? -1 : 1) + count) % count;
+    this->setAutoModReviewSelectedKey(keys.at(index));
+    return true;
+}
+
+bool ChannelView::handleAutoModReviewKey(QKeyEvent *event)
+{
+    if (event == nullptr || !this->isAutoModReviewChannel())
+    {
+        return false;
+    }
+    const auto modifiers = event->modifiers() & ~Qt::KeypadModifier;
+    if (modifiers != Qt::NoModifier)
+    {
+        return false;
+    }
+
+    // ShortcutOverride only claims the key, the action runs on the KeyPress
+    const bool shortcutOverride = event->type() == QEvent::ShortcutOverride;
+    switch (event->key())
+    {
+        case Qt::Key_Up:
+            return shortcutOverride || this->selectAutoModReview(-1, false);
+        case Qt::Key_Down:
+            return shortcutOverride || this->selectAutoModReview(1, false);
+        case Qt::Key_Return:
+        case Qt::Key_Enter:
+            if (this->autoModReviewSelectedKey_.isEmpty())
+            {
+                return false;
+            }
+            return shortcutOverride || this->openSelectedAutoModUsercard();
+        case Qt::Key_A:
+            return shortcutOverride || this->approveSelectedAutoMod();
+        case Qt::Key_D:
+            return shortcutOverride || this->denySelectedAutoMod();
+        case Qt::Key_T:
+            return shortcutOverride || this->timeoutSelectedAutoMod();
+        case Qt::Key_B:
+            return shortcutOverride || this->banSelectedAutoMod();
+        case Qt::Key_Escape:
+            if (this->autoModReviewSelectedKey_.isEmpty())
+            {
+                return false;
+            }
+            if (!shortcutOverride)
+            {
+                this->setAutoModReviewSelectedKey({});
+            }
+            return true;
+        default:
+            return false;
+    }
+}
+
+bool ChannelView::approveSelectedAutoMod()
+{
+    auto *review = getApp()->getAutoModReview();
+    const auto *item = review != nullptr
+                           ? review->find(this->autoModReviewSelectedKey_)
+                           : nullptr;
+    if (item == nullptr || !item->actionsAllowed ||
+        item->state != automod::ReviewState::Open)
+    {
+        return false;
+    }
+    review->approve(this->autoModReviewSelectedKey_);
+    return true;
+}
+
+bool ChannelView::denySelectedAutoMod()
+{
+    auto *review = getApp()->getAutoModReview();
+    const auto *item = review != nullptr
+                           ? review->find(this->autoModReviewSelectedKey_)
+                           : nullptr;
+    if (item == nullptr || !item->actionsAllowed ||
+        item->state != automod::ReviewState::Open)
+    {
+        return false;
+    }
+    review->deny(this->autoModReviewSelectedKey_);
+    return true;
+}
+
+bool ChannelView::retrySelectedAutoMod()
+{
+    auto *review = getApp()->getAutoModReview();
+    const auto *item = review != nullptr
+                           ? review->find(this->autoModReviewSelectedKey_)
+                           : nullptr;
+    if (item == nullptr || (item->failedAction == automod::ReviewAction::None &&
+                            !item->secondaryFailed))
+    {
+        return false;
+    }
+    review->retry(item->key);
+    return true;
+}
+
+bool ChannelView::openSelectedAutoModUsercard()
+{
+    auto *review = getApp()->getAutoModReview();
+    const auto *item = review != nullptr
+                           ? review->find(this->autoModReviewSelectedKey_)
+                           : nullptr;
+    if (item == nullptr)
+    {
+        return false;
+    }
+    this->showUserInfoPopup(item->userLogin, MessagePlatform::AnyOrTwitch,
+                            item->broadcasterLogin);
+    return true;
+}
+
+QString ChannelView::autoModReviewDetails(const QString &key) const
+{
+    auto *review = getApp()->getAutoModReview();
+    const auto *item = review != nullptr ? review->find(key) : nullptr;
+    if (item == nullptr)
+    {
+        return {};
+    }
+    QString details = QStringLiteral("AutoMod Review\nChannel: #") %
+                      item->broadcasterLogin % u"\nUser: " % item->userLogin %
+                      u"\nState: " % automod::reviewStateLabel(*item) %
+                      u"\nWhy held: " % item->reasonSummary;
+    if (!item->matchedFragments.isEmpty())
+    {
+        details += u"\nMatched by Twitch: " %
+                   item->matchedFragments.join(QStringLiteral(", "));
+    }
+    if (!item->statusDetail.isEmpty())
+    {
+        details += u"\nResult: " % item->statusDetail;
+    }
+    details += u"\n\n" % item->messageText;
+    return details;
+}
+
+bool ChannelView::copySelectedAutoModDetails()
+{
+    const auto details =
+        this->autoModReviewDetails(this->autoModReviewSelectedKey_);
+    if (details.isEmpty())
+    {
+        return false;
+    }
+    crossPlatformCopy(details);
+    return true;
+}
+
+bool ChannelView::timeoutSelectedAutoMod()
+{
+    auto *review = getApp()->getAutoModReview();
+    const auto *item = review != nullptr
+                           ? review->find(this->autoModReviewSelectedKey_)
+                           : nullptr;
+    if (item == nullptr || !item->actionsAllowed ||
+        item->state != automod::ReviewState::Open)
+    {
+        return false;
+    }
+    auto menuPosition = QCursor::pos();
+    if (!this->rect().contains(this->mapFromGlobal(menuPosition)))
+    {
+        menuPosition = this->mapToGlobal(this->rect().center());
+    }
+    this->showAutoModTimeoutMenu(this->autoModReviewSelectedKey_, menuPosition);
+    return true;
+}
+
+bool ChannelView::banSelectedAutoMod()
+{
+    return this->confirmAutoModBan(this->autoModReviewSelectedKey_);
+}
+
+void ChannelView::showAutoModTimeoutMenu(const QString &key,
+                                         const QPoint &globalPos)
+{
+    auto *review = getApp()->getAutoModReview();
+    const auto *item = review != nullptr ? review->find(key) : nullptr;
+    if (item == nullptr || !item->actionsAllowed ||
+        item->state != automod::ReviewState::Open)
+    {
+        return;
+    }
+
+    auto *menu = new QMenu(this);
+    menu->setAttribute(Qt::WA_DeleteOnClose);
+    const auto addTimeout = [&](const QString &label, int seconds) {
+        menu->addAction(label, [key, seconds] {
+            if (auto *review = getApp()->getAutoModReview())
+            {
+                review->denyAndTimeout(key, seconds, AUTOMOD_REVIEW_REASON);
+            }
+        });
+    };
+    addTimeout(QStringLiteral("30 seconds"), 30);
+    addTimeout(QStringLiteral("1 minute"), 60);
+    addTimeout(QStringLiteral("5 minutes"), 5 * 60);
+    addTimeout(QStringLiteral("10 minutes"), 10 * 60);
+    addTimeout(QStringLiteral("1 hour"), 60 * 60);
+    addTimeout(QStringLiteral("1 day"), 24 * 60 * 60);
+    menu->addSeparator();
+    const QPointer<ChannelView> self(this);
+    menu->addAction(QStringLiteral("Custom duration…"), [self, key] {
+        if (!self)
+        {
+            return;
+        }
+        bool ok = false;
+        const auto minutes =
+            QInputDialog::getInt(self, QStringLiteral("Deny and timeout"),
+                                 QStringLiteral("Timeout length in minutes:"),
+                                 10, 1, 14 * 24 * 60, 1, &ok);
+        if (!ok)
+        {
+            return;
+        }
+        if (auto *review = getApp()->getAutoModReview())
+        {
+            review->denyAndTimeout(key, minutes * 60, AUTOMOD_REVIEW_REASON);
+        }
+    });
+
+    menu->popup(globalPos);
+}
+
+bool ChannelView::confirmAutoModBan(const QString &key)
+{
+    auto *review = getApp()->getAutoModReview();
+    const auto *item = review != nullptr ? review->find(key) : nullptr;
+    if (item == nullptr || !item->actionsAllowed ||
+        item->state != automod::ReviewState::Open)
+    {
+        return false;
+    }
+
+    const auto answer = QMessageBox::question(
+        this, QStringLiteral("Deny and ban"),
+        QStringLiteral("Deny this message and permanently ban %1 from #%2?")
+            .arg(item->userLogin, item->broadcasterLogin),
+        QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel);
+    // the review can change while the dialog is open
+    if (answer == QMessageBox::Yes)
+    {
+        review->denyAndBan(key, AUTOMOD_REVIEW_REASON);
+    }
+    return true;
 }
 
 bool ChannelView::mayContainMessage(const MessagePtr &message)
@@ -4546,6 +5402,71 @@ void ChannelView::handleLinkClick(QMouseEvent *event, const Link &link,
         case Link::AutoModDeny: {
             getApp()->getAccounts()->twitch.getCurrent()->autoModDeny(
                 link.value, this->channel());
+        }
+        break;
+
+        case Link::AutoModReviewApprove: {
+            if (this->isAutoModReviewChannel())
+            {
+                this->setAutoModReviewSelectedKey(link.value);
+            }
+            if (auto *review = getApp()->getAutoModReview())
+            {
+                review->approve(link.value);
+            }
+        }
+        break;
+
+        case Link::AutoModReviewDeny: {
+            if (this->isAutoModReviewChannel())
+            {
+                this->setAutoModReviewSelectedKey(link.value);
+            }
+            if (auto *review = getApp()->getAutoModReview())
+            {
+                review->deny(link.value);
+            }
+        }
+        break;
+
+        case Link::AutoModReviewRetry: {
+            if (this->isAutoModReviewChannel())
+            {
+                this->setAutoModReviewSelectedKey(link.value);
+            }
+            if (auto *review = getApp()->getAutoModReview())
+            {
+                review->retry(link.value);
+            }
+        }
+        break;
+
+        case Link::AutoModReviewTimeout: {
+            const auto direct = parseAutoModTimeoutLink(link.value);
+            const auto key = direct ? direct->key : link.value;
+            if (this->isAutoModReviewChannel())
+            {
+                this->setAutoModReviewSelectedKey(key);
+            }
+            if (!direct)
+            {
+                this->showAutoModTimeoutMenu(key,
+                                             event->globalPosition().toPoint());
+            }
+            else if (auto *review = getApp()->getAutoModReview())
+            {
+                review->denyAndTimeout(key, direct->seconds,
+                                       AUTOMOD_REVIEW_REASON);
+            }
+        }
+        break;
+
+        case Link::AutoModReviewBan: {
+            if (this->isAutoModReviewChannel())
+            {
+                this->setAutoModReviewSelectedKey(link.value);
+            }
+            this->confirmAutoModBan(link.value);
         }
         break;
 
@@ -4725,6 +5646,31 @@ int ChannelView::getLayoutWidth() const
     return this->width();
 }
 
+MessageLayoutContext ChannelView::makeLayoutContext(const Message &message,
+                                                    MessageElementFlags flags,
+                                                    Channel *selectedChannel,
+                                                    int width) const
+{
+    return {
+        .messageColors = this->messageColors_,
+        .flags = flags,
+        .width = width,
+        .scale = this->scale(),
+        .imageScale = this->overrideImageScale_.value_or(
+            this->scale() * static_cast<float>(this->devicePixelRatio())),
+        .emoteScale = this->overrideEmoteScale_.value_or(this->scale()),
+        .badgeScale = this->overrideBadgeScale_.value_or(this->scale()),
+        .centerBadges = this->centerBadges_,
+        .selectedChannel = selectedChannel,
+        .message = message,
+        .localFlagChannel = this->sourceChannel_
+                                ? this->sourceChannel_.get()
+                                : this->underlyingChannel_.get(),
+        .autoModReviewExpanded = this->isSelectedAutoModReview(message),
+        .autoModReviewChannel = this->isAutoModReviewChannel(),
+    };
+}
+
 void ChannelView::selectWholeMessage(MessageLayout *layout, int &messageIndex)
 {
     SelectionItem msgStart(messageIndex,
@@ -4793,6 +5739,14 @@ void ChannelView::setInputReply(const MessagePtr &message)
 {
     assertInGuiThread();
 
+    // Replies selected without the navigation hotkeys do not keep the
+    // keyboard-selected target active.
+    ++this->replyNavigationRevealGeneration_;
+    this->replyNavigationTarget_.reset();
+    this->revealReplyNavigationTarget_ = false;
+    this->returnToLatestMessagesAfterReplyNavigation_ = false;
+    this->queueUpdate();
+
     if (message == nullptr || this->split_ == nullptr)
     {
         return;
@@ -4845,6 +5799,39 @@ void ChannelView::setInputReply(const MessagePtr &message)
     }
 
     this->split_->setInputReply(message, chan);
+}
+
+void ChannelView::navigateReplyTarget(const MessagePtr &current,
+                                      ReplyTargetDirection direction)
+{
+    if (!this->canReplyToMessages() || this->split_ == nullptr)
+    {
+        return;
+    }
+
+    const auto target = findReplyTargetInDirection(this->getMessagesSnapshot(),
+                                                   current, direction);
+    if (target != nullptr)
+    {
+        const bool returnToLatestMessages =
+            this->replyNavigationTarget_ != nullptr
+                ? this->returnToLatestMessagesAfterReplyNavigation_
+                : this->scrollBar_->getDesiredValue() >=
+                          this->scrollBar_->getBottom() ||
+                      !this->scrollBar_->isVisible();
+
+        this->setInputReply(target);
+        this->setReplyNavigationTarget(target);
+        this->returnToLatestMessagesAfterReplyNavigation_ =
+            returnToLatestMessages;
+        return;
+    }
+
+    if (direction == ReplyTargetDirection::Newer && current != nullptr)
+    {
+        this->split_->setInputReply(nullptr, {});
+        this->clearReplyNavigationTarget();
+    }
 }
 
 void ChannelView::showReplyThreadPopup(const MessagePtr &message)

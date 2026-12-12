@@ -86,6 +86,59 @@ QString timestampTooltip(const QDateTime &localTime,
                                QStringLiteral("dd/MM/yyyy ") + timestampFormat);
 }
 
+/// Finds `word` in `text` at or after `from`, only skipping whitespace, so
+/// the search can't jump ahead to an unrelated occurrence of the same word
+qsizetype findWordInMessageText(const QString &text, const QString &word,
+                                qsizetype from)
+{
+    if (word.isEmpty() || from < 0)
+    {
+        return -1;
+    }
+    const auto pos = text.indexOf(word, from, Qt::CaseInsensitive);
+    if (pos < 0)
+    {
+        return -1;
+    }
+    for (auto i = from; i < pos; ++i)
+    {
+        if (!text.at(i).isSpace())
+        {
+            return -1;
+        }
+    }
+    return pos;
+}
+
+/// Clips `matches` to the piece of message text [pieceStart, pieceStart +
+/// pieceLength), relative to the piece
+std::vector<FragmentHighlight> fragmentHighlightsFor(
+    const std::vector<HighlightMatch> &matches, qsizetype pieceStart,
+    qsizetype pieceLength, bool canConnect)
+{
+    std::vector<FragmentHighlight> result;
+    const auto pieceEnd = pieceStart + pieceLength;
+    for (const auto &match : matches)
+    {
+        const auto matchEnd = match.start + match.length;
+        const auto overlapStart = std::max(pieceStart, match.start);
+        const auto overlapEnd = std::min(pieceEnd, matchEnd);
+        if (overlapEnd <= overlapStart)
+        {
+            continue;
+        }
+        auto local = match;
+        local.start = overlapStart - pieceStart;
+        local.length = overlapEnd - overlapStart;
+        result.push_back({
+            .match = std::move(local),
+            .connectsBefore = canConnect && match.start < pieceStart,
+            .connectsAfter = canConnect && matchEnd > pieceEnd,
+        });
+    }
+    return result;
+}
+
 QSizeF textElementSize(const QString &text, const QFontMetricsF &metrics,
                        const QFont *layoutFont)
 {
@@ -234,6 +287,7 @@ void MessageElement::cloneFrom(const MessageElement &source)
     this->flags_ = source.flags_;
     this->trailingSpace = source.trailingSpace;
     this->exhaustiveFlags = source.exhaustiveFlags;
+    this->messageTextOffset = source.messageTextOffset;
 }
 
 bool MessageElement::matchesFlags(MessageElementFlags contextFlags) const
@@ -359,11 +413,11 @@ std::string_view CircularImageElement::type() const
 // EMOTE
 EmoteElement::EmoteElement(const EmotePtr &emote, MessageElementFlags flags,
                            const MessageColor &textElementColor,
-                           bool gigantified)
+                           GiantEmoteKind giant)
     : MessageElement(flags)
     , textColor_(textElementColor)
     , emote_(emote)
-    , gigantified_(gigantified)
+    , giant_(giant)
 {
     this->setTooltip(emote->tooltip.string);
 }
@@ -375,7 +429,26 @@ EmotePtr EmoteElement::getEmote() const
 
 bool EmoteElement::isGigantified() const
 {
-    return this->gigantified_;
+    return this->giant_ != GiantEmoteKind::None;
+}
+
+void EmoteElement::setGiantEmoteKind(GiantEmoteKind giant)
+{
+    this->giant_ = giant;
+}
+
+bool EmoteElement::rendersGigantified() const
+{
+    switch (this->giant_)
+    {
+        case GiantEmoteKind::Twitch:
+            return getSettings()->enableGigantifyEmotes;
+        case GiantEmoteKind::Ffz:
+            return getSettings()->enableFfzGiantEmotes;
+        case GiantEmoteKind::None:
+            break;
+    }
+    return false;
 }
 
 void EmoteElement::addToContainer(MessageLayoutContainer &container,
@@ -388,8 +461,7 @@ void EmoteElement::addToContainer(MessageLayoutContainer &container,
 
     if (ctx.flags.has(MessageElementFlag::EmoteImage))
     {
-        const bool renderGigantified =
-            this->gigantified_ && getSettings()->enableGigantifyEmotes;
+        const bool renderGigantified = this->rendersGigantified();
 
         ImagePtr image;
         if (renderGigantified)
@@ -430,11 +502,26 @@ void EmoteElement::addToContainer(MessageLayoutContainer &container,
                 container.breakLine();
             }
 
-            constexpr qreal gigantifiedLogicalSize = 112;
-            const auto logicalSize = std::min<qreal>(
-                gigantifiedLogicalSize * container.getScale(),
-                std::max<qreal>(1.0, container.remainingWidth()));
-            const auto size = QSizeF(logicalSize, logicalSize);
+            // same height for every provider (a multiple of a normal 28px
+            // emote), width follows the emote's aspect ratio and is shrunk
+            // (never stretched) to fit the line
+            constexpr qreal normalEmoteLogicalHeight = 28;
+            const qreal height =
+                normalEmoteLogicalHeight * container.getEmoteScale() *
+                getSettings()->emoteScale.getValue() *
+                getSettings()->gigantifiedEmoteScale.getValue();
+            const auto imageSize = image->size();
+            const qreal aspectRatio =
+                imageSize.width() > 0 && imageSize.height() > 0
+                    ? imageSize.width() / imageSize.height()
+                    : 1.0;
+            auto size = QSizeF(height * aspectRatio, height);
+            const auto maxWidth =
+                std::max<qreal>(1.0, container.remainingWidth());
+            if (size.width() > maxWidth)
+            {
+                size *= maxWidth / size.width();
+            }
             container.addElementNoLineBreak(
                 this->makeImageLayoutElement(image, size));
             return;
@@ -469,8 +556,8 @@ MessageLayoutElement *EmoteElement::makeImageLayoutElement(
 
 std::unique_ptr<MessageElement> EmoteElement::clone() const
 {
-    auto el = std::make_unique<EmoteElement>(
-        this->emote_, this->getFlags(), this->textColor_, this->gigantified_);
+    auto el = std::make_unique<EmoteElement>(this->emote_, this->getFlags(),
+                                             this->textColor_, this->giant_);
     el->cloneFrom(*this);
     return el;
 }
@@ -501,9 +588,9 @@ QJsonObject EmoteElement::toJson() const
     {
         base["text"_L1] = this->textElement_->toJson();
     }
-    if (this->gigantified_)
+    if (this->giant_ != GiantEmoteKind::None)
     {
-        base["gigantified"_L1] = true;
+        base["gigantified"_L1] = qmagicenum::enumNameString(this->giant_);
     }
 
     return base;
@@ -1273,12 +1360,33 @@ void TextElement::addToContainer(MessageLayoutContainer &container,
         const QFont *layoutFont =
             measureUsernameWithLayout ? &usernameFont : nullptr;
 
+        // AutoMod held messages map their words back to the message text so
+        // the ranges Twitch flagged can be marked
+        const auto *matches = ctx.message.highlightMatches.get();
+        const bool tracksMessageText = this->messageTextOffset >= 0 &&
+                                       matches != nullptr && !matches->empty();
+        const bool canConnectMatches = !ctx.message.messageText.isRightToLeft();
+        qsizetype textCursor = this->messageTextOffset;
+
         for (qsizetype i = 0; i < this->words_.size(); i++)
         {
             const auto &word = this->words_.at(i);
             auto wordId = container.nextWordId();
             const bool hasTrailingSpace =
                 (i + 1 < this->words_.size()) ? true : this->hasTrailingSpace();
+
+            qsizetype matchedWordStart = -1;
+            if (tracksMessageText)
+            {
+                matchedWordStart = findWordInMessageText(
+                    ctx.message.messageText, word, textCursor);
+                if (matchedWordStart >= 0)
+                {
+                    textCursor = matchedWordStart + word.size();
+                }
+            }
+            // wrapped words are split into consecutive pieces
+            qsizetype pieceOffset = 0;
 
             auto getTextLayoutElement = [&](QString text, QSizeF size,
                                             bool hasTrailingSpace) {
@@ -1292,6 +1400,14 @@ void TextElement::addToContainer(MessageLayoutContainer &container,
                 e->setTrailingSpace(hasTrailingSpace);
                 e->setText(text);
                 e->setWordId(wordId);
+
+                if (matchedWordStart >= 0)
+                {
+                    e->setFragmentHighlights(fragmentHighlightsFor(
+                        *matches, matchedWordStart + pieceOffset, text.size(),
+                        canConnectMatches));
+                    pieceOffset += text.size();
+                }
 
                 return e;
             };
@@ -2033,10 +2149,9 @@ void TimestampElement::addToContainer(MessageLayoutContainer &container,
 
         if (getSettings()->showTimestampDateTooltip)
         {
-            if (ctx.message.serverReceivedTime.isValid())
+            if (ctx.message.timestamp.isValid())
             {
-                const auto localTime =
-                    ctx.message.serverReceivedTime.toLocalTime();
+                const auto localTime = ctx.message.timestamp.toLocalTime();
                 this->setTooltip(timestampTooltip(localTime, timestampFormat));
             }
             else
@@ -2249,6 +2364,73 @@ std::string_view TwitchModerationElement::type() const
     return std::remove_pointer_t<decltype(this)>::TYPE;
 }
 
+AutoModActionElement::AutoModActionElement(AutoModActionKind kind,
+                                           int timeoutSeconds,
+                                           MessageElementFlags flags)
+    : MessageElement(flags)
+    , kind_(kind)
+    , timeoutSeconds_(timeoutSeconds)
+{
+}
+
+void AutoModActionElement::addToContainer(MessageLayoutContainer &container,
+                                          const MessageLayoutContext &ctx)
+{
+    if (!this->matchesFlags(ctx.flags))
+    {
+        return;
+    }
+
+    const QSizeF size{container.getScale() * 16, container.getScale() * 16};
+    MessageLayoutElement *element = nullptr;
+    if (this->kind_ == AutoModActionKind::Ban)
+    {
+        const ModerationAction action(u"/ban {user.name}"_s);
+        if (const auto &image = action.getImage())
+        {
+            element = new ImageLayoutElement(*this, *image, size);
+        }
+    }
+    else
+    {
+        const ModerationAction action(
+            u"/timeout {user.name} %1"_s.arg(this->timeoutSeconds_));
+        element = new TextIconLayoutElement(*this, action.getLine1(),
+                                            action.getLine2(),
+                                            container.getScale(), size);
+    }
+    if (element == nullptr)
+    {
+        return;
+    }
+    element->setLink(this->getLink());
+    element->setTrailingSpace(this->hasTrailingSpace());
+    container.addElement(element);
+}
+
+std::unique_ptr<MessageElement> AutoModActionElement::clone() const
+{
+    auto el = std::make_unique<AutoModActionElement>(
+        this->kind_, this->timeoutSeconds_, this->getFlags());
+    el->cloneFrom(*this);
+    return el;
+}
+
+QJsonObject AutoModActionElement::toJson() const
+{
+    auto base = MessageElement::toJson();
+    base["type"_L1] = u"AutoModActionElement"_s;
+    base["kind"_L1] =
+        this->kind_ == AutoModActionKind::Ban ? u"ban"_s : u"timeout"_s;
+    base["timeoutSeconds"_L1] = this->timeoutSeconds_;
+    return base;
+}
+
+std::string_view AutoModActionElement::type() const
+{
+    return std::remove_pointer_t<decltype(this)>::TYPE;
+}
+
 bool TwitchModerationElement::shouldShowAction(const ModerationAction &action,
                                                bool inModerationMode,
                                                int selfDeleteMode,
@@ -2429,6 +2611,46 @@ QJsonObject ScalingImageElement::toJson() const
 std::string_view ScalingImageElement::type() const
 {
     return std::remove_pointer_t<decltype(this)>::TYPE;
+}
+
+TwitchGifElement::TwitchGifElement(ImageSet images, QString copyText)
+    : ScalingImageElement(std::move(images), MessageElementFlag::TwitchGif,
+                          std::move(copyText))
+{
+}
+
+void TwitchGifElement::addToContainer(MessageLayoutContainer &container,
+                                      const MessageLayoutContext &ctx)
+{
+    if (!this->matchesFlags(ctx.flags))
+    {
+        return;
+    }
+
+    const auto scale = getSettings()->twitchGifScale.getValue();
+    const auto &image =
+        this->images().getImageOrLoaded(container.getImageScale() * scale);
+    if (image->isEmpty())
+    {
+        return;
+    }
+
+    auto size = image->size() * container.getScale() * scale;
+    // Scale down to fit within the split
+    if (size.width() > container.remainingWidth())
+    {
+        size *= container.remainingWidth() / size.width();
+    }
+
+    container.addElement(new ImageLayoutElement(*this, image, size));
+}
+
+std::unique_ptr<MessageElement> TwitchGifElement::clone() const
+{
+    auto elem =
+        std::make_unique<TwitchGifElement>(this->images(), this->copyText());
+    elem->cloneFrom(*this);
+    return elem;
 }
 
 ReplyCurveElement::ReplyCurveElement()

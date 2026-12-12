@@ -76,6 +76,7 @@ public:
     void setData(const QString &name, const ChannelPtr &channel);
     void setData(const QString &name, const ChannelPtr &contextChannel,
                  const ChannelPtr &openingChannel);
+    Split *getSplit() const;
 
     void setYouTubeContext();
 
@@ -133,6 +134,8 @@ private:
     void updateNameHistoryButton();
     void updateBadgesButton();
     void openBadgesDialog();
+    void updateVanityButton();
+    void openVanityPage();
     void showNameHistoryMenu();
     void openNameHistoryMenu(const QString &statusText = {});
     void requestNameHistory();
@@ -317,12 +320,15 @@ private:
         ChannelView *latestMessages = nullptr;
         LabelButton *loadMoreMessages = nullptr;
 
+        LabelButton *whisperLabel = nullptr;
         LabelButton *usercardLabel = nullptr;
         LabelButton *userlogsLabel = nullptr;
         LabelButton *badgesLabel = nullptr;
+        LabelButton *vanityLabel = nullptr;
         LabelButton *sevenTVUserLabel = nullptr;
         QLabel *seventvPaintPixmapLabel = nullptr;
         QWidget *seventvPaintRow = nullptr;
+        LabelButton *seventvPaintHideButton = nullptr;
         LabelButton *rolesLabel = nullptr;
         LabelButton *switchAvatars = nullptr;
 

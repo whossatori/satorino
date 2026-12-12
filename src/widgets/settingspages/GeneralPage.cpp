@@ -7,7 +7,6 @@
 #include "Application.hpp"
 #include "common/Literals.hpp"  // IWYU pragma: keep
 #include "common/Modes.hpp"
-#include "common/Version.hpp"
 #include "controllers/hotkeys/HotkeyCategory.hpp"
 #include "controllers/hotkeys/HotkeyController.hpp"
 #include "providers/twitch/TwitchChannel.hpp"
@@ -21,10 +20,12 @@
 #include "util/Helpers.hpp"
 #include "util/IncognitoBrowser.hpp"
 #include "widgets/BaseWindow.hpp"
+#include "widgets/dialogs/HiddenSeventvPaintsDialog.hpp"
 #include "widgets/helper/FontSettingWidget.hpp"
 #include "widgets/settingspages/GeneralPageView.hpp"
 #include "widgets/settingspages/SettingWidget.hpp"
 
+#include <QCompleter>
 #include <QDesktopServices>
 #include <QFileDialog>
 #include <QFontDialog>
@@ -33,6 +34,8 @@
 #include <QMessageBox>
 #include <QPalette>
 #include <QSignalBlocker>
+
+#include <algorithm>
 
 namespace {
 
@@ -515,7 +518,7 @@ void GeneralPage::initLayout(GeneralPageView &layout)
                      "match the width of Twitch web chat.")
         ->addTo(layout);
 
-    layout.addDropdown<QString>(
+    auto *timestampFormatDropdown = layout.addDropdown<QString>(
         "Message timestamp format",
         {"Disable", "h:mm", "hh:mm", "h:mm a", "hh:mm a", "h:mm:ss", "hh:mm:ss",
          "h:mm:ss a", "hh:mm:ss a", "h:mm:ss.zzz", "h:mm:ss.zzz a",
@@ -533,6 +536,7 @@ void GeneralPage::initLayout(GeneralPageView &layout)
                                    : args.value;
         },
         true, "a = am/pm, zzz = milliseconds");
+    timestampFormatDropdown->completer()->setCaseSensitivity(Qt::CaseSensitive);
 
     SettingWidget::checkbox("Show header timestamps", s.showHeaderTimestamps)
         ->addTo(layout);
@@ -636,6 +640,31 @@ void GeneralPage::initLayout(GeneralPageView &layout)
         [](auto args) {
             return fuzzyToFloat(args.value, 1.f);
         });
+
+    SettingWidget::checkbox("Show Gigantify emotes in chat",
+                            s.enableGigantifyEmotes)
+        ->setTooltip(
+            "Show Twitch's Gigantify reward and enlarge its selected emote in "
+            "chat. The /gigantify command still works when this is off.")
+        ->addTo(layout);
+
+    SettingWidget::checkbox("Show FFZ giant emotes (FFZ:GE) in chat",
+                            s.enableFfzGiantEmotes)
+        ->setTooltip("Enlarge the last emote of channel point redemptions "
+                     "whose reward has FFZ:GE in its title or prompt, like "
+                     "FrankerFaceZ does.")
+        ->addTo(layout);
+
+    layout.addDropdown<float>(
+        "Giant emote size", {"1x", "2x", "3x", "4x"}, s.gigantifiedEmoteScale,
+        [](auto val) {
+            return QString::number(val) + "x";
+        },
+        [](auto args) {
+            return std::clamp(fuzzyToFloat(args.value, 4.F), 1.F, 4.F);
+        },
+        true,
+        "Size of Gigantify and FFZ:GE emotes compared to a regular emote.");
 
     SettingWidget::checkbox("Remove spaces between emotes",
                             s.removeSpacesBetweenEmotes)
@@ -892,24 +921,6 @@ void GeneralPage::initLayout(GeneralPageView &layout)
         });
 
     layout.addNavigationSpacing();
-    layout.addTitle("Beta");
-    if (Version::instance().isSupportedOS())
-    {
-        layout.addDescription(
-            "You can receive updates earlier by ticking the box below. Report "
-            "issues <a href='https://chatterino.com/link/issues'>here</a>.");
-
-        SettingWidget::checkbox("Receive beta updates", s.betaUpdates)
-            ->addTo(layout);
-    }
-    else
-    {
-        layout.addDescription(
-            "Your operating system is not officially supplied with builds. For "
-            "updates, please rebuild Chatterino from sources. Report "
-            "issues <a href='https://chatterino.com/link/issues'>here</a>.");
-    }
-
     layout.addTitle("Browser Integration");
 #ifdef Q_OS_WIN
     layout.addDescription(
@@ -946,15 +957,18 @@ void GeneralPage::initLayout(GeneralPageView &layout)
             "to point your browser extension to this copy of Chatterino. "
             "You may manually register it below.");
         layout.addButton("Register browser integration", [this] {
-            if (registerNmHost(getApp()->getPaths()))
+            const auto result = registerNmHost(getApp()->getPaths());
+            if (result)
             {
                 QMessageBox::information(this, "Registration Successful",
                                          "Browser integration registered.");
             }
             else
             {
-                QMessageBox::warning(this, "Registration Failed",
-                                     "Failed to register browser integration.");
+                QMessageBox::warning(
+                    this, "Registration Failed",
+                    "Failed to register browser integration:\n" +
+                        result.error());
             }
         });
     }
@@ -988,6 +1002,33 @@ void GeneralPage::initLayout(GeneralPageView &layout)
                                 "Extension;IDs;separated;by;semicolons")
             ->addTo(layout, form);
     }
+
+#ifndef Q_OS_WIN
+    {
+        auto *note = layout.addDescription(
+            "A path to write the native messaging manifest to. The manifest is "
+            "already automatically created for Firefox and Google Chrome if "
+            "they are installed."
+#    ifdef Q_OS_LINUX
+            "\nYou may use $XDG_CONFIG_HOME or $XDG_DATA_HOME in the path."
+#    endif
+        );
+        note->setWordWrap(true);
+        note->setStyleSheet("color: #bbb");
+        layout.addWidget(note);
+
+        auto *form = new QFormLayout();
+        layout.addLayout(form);
+        SettingWidget::lineEdit("Custom manifest path",
+                                s.customNativeMessagingManifestPath,
+                                "/full/path/to/native/messaging/manifest.json")
+            ->addTo(layout, form);
+
+        SettingWidget::dropdown("Custom manifest format",
+                                s.customNativeMessagingManifestFormat)
+            ->addTo(layout);
+    }
+#endif
 
     layout.addTitle("AppData & Cache");
 
@@ -1380,6 +1421,12 @@ void GeneralPage::initLayout(GeneralPageView &layout)
         SettingWidget::checkbox("Open links in incognito/private mode",
                                 s.openLinksIncognito)
             ->addTo(layout);
+
+        SettingWidget::checkbox(
+            "Open streams and players in incognito/private mode",
+            s.openStreamsIncognito)
+            ->conditionallyEnabledBy(s.openLinksIncognito)
+            ->addTo(layout);
     }
 
     SettingWidget::customCheckbox(
@@ -1457,6 +1504,11 @@ void GeneralPage::initLayout(GeneralPageView &layout)
         ->setDescription(
             "This aims to match the appearance of paints in the browser.")
         ->addTo(layout);
+    layout.addButton("Manage hidden 7TV paints...", [this] {
+        auto *dialog = new HiddenSeventvPaintsDialog(this);
+        dialog->setAttribute(Qt::WA_DeleteOnClose);
+        dialog->show();
+    });
     {
         auto cb = [] {
             getApp()->getWindows()->invalidateChannelViewBuffers();

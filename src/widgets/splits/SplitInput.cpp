@@ -1836,6 +1836,14 @@ int SplitInput::scaledMaxHeight() const
 void SplitInput::addShortcuts()
 {
     HotkeyController::HotkeyMap actions{
+        {"cancelReply",
+         [this](const std::vector<QString> &) -> QString {
+             if (this->replyTarget_ != nullptr)
+             {
+                 this->setReply(nullptr, {});
+             }
+             return {};
+         }},
         {"cursorToStart",
          [this](const std::vector<QString> &arguments) -> QString {
              this->stopHistorySearchIfNecessary();
@@ -1921,6 +1929,29 @@ void SplitInput::addShortcuts()
          [this](const std::vector<QString> &arguments) -> QString {
              this->stopHistorySearchIfNecessary();
              return this->handleSendMessage(arguments);
+         }},
+        {"selectReplyTarget",
+         [this](const std::vector<QString> &arguments) -> QString {
+             if (arguments.size() != 1)
+             {
+                 return "selectReplyTarget action requires one argument: "
+                        "older or newer";
+             }
+             if (arguments[0] == "older")
+             {
+                 this->channelView_->navigateReplyTarget(
+                     this->replyTarget_, ReplyTargetDirection::Older);
+             }
+             else if (arguments[0] == "newer")
+             {
+                 this->channelView_->navigateReplyTarget(
+                     this->replyTarget_, ReplyTargetDirection::Newer);
+             }
+             else
+             {
+                 return "Unknown reply target direction. Use older or newer";
+             }
+             return {};
          }},
         {"previousMessage",
          [this](const std::vector<QString> &arguments) -> QString {
@@ -2141,6 +2172,15 @@ void SplitInput::addShortcuts()
          }},
     };
 
+    if (!this->enableInlineReplying_)
+    {
+        // Disable the hotkey if inline replying is not enabled (i.e. reply popups)
+        // The reply thread popup uses the `Popup windows -> Close` hotkey already,
+        // and clearing its reply target would leave it open but make subsequent
+        // messages send outside the thread
+        actions["cancelReply"] = nullptr;
+    }
+
     this->shortcuts_ = getApp()->getHotkeys()->shortcutsForCategory(
         HotkeyCategory::SplitInput, actions, this->parentWidget());
 }
@@ -2181,12 +2221,23 @@ bool SplitInput::eventFilter(QObject *obj, QEvent *event)
         }
     }
 
+    // the /automod shortcuts are single keys, they only apply while there's
+    // nothing typed
+    if (isTextEditObject && event->type() == QEvent::ShortcutOverride &&
+        this->ui_.textEdit->document()->isEmpty() &&
+        this->channelView_->handleAutoModReviewKey(
+            static_cast<QKeyEvent *>(event)))
+    {
+        event->accept();
+        return true;
+    }
+
     if (event->type() == QEvent::ShortcutOverride ||
         event->type() == QEvent::Shortcut)
     {
         if (auto *popup = this->inputCompletionPopup_.data())
         {
-            if (popup->isVisible())
+            if (popup->isVisible() && popup->hasCompletions())
             {
                 // Stop shortcut from triggering by saying we will handle it ourselves
                 event->accept();
@@ -2202,7 +2253,7 @@ bool SplitInput::eventFilter(QObject *obj, QEvent *event)
     {
         auto *tc = dynamic_cast<TwitchChannel *>(
             this->split_->getSelectedChannel().get());
-        if (!tc || !tc->shouldShowChannelPoints() ||
+        if (!tc || tc->hasUnlimitedChannelPoints() ||
             !this->channelPointsLabelWanted_)
         {
             return true;
@@ -2227,14 +2278,14 @@ bool SplitInput::eventFilter(QObject *obj, QEvent *event)
         {
             auto *tc = dynamic_cast<TwitchChannel *>(
                 this->split_->getSelectedChannel().get());
-            if (!tc || !tc->shouldShowChannelPoints() ||
-                !this->channelPointsLabelWanted_)
+            if (!tc || !this->channelPointsLabelWanted_)
             {
                 return true;
             }
 
 #if MOLTORINO_ENABLE_CHANNEL_POINT_REWARDS
-            if (getSettings()->openRewardsWithChannelPointsClick)
+            if (tc->hasUnlimitedChannelPoints() ||
+                getSettings()->openRewardsWithChannelPointsClick)
             {
                 ChannelPointsDialog::showDialog(tc, this, this->split_);
                 return true;
@@ -2341,6 +2392,13 @@ void SplitInput::installTextEditEvents()
                         return;
                     }
                 }
+            }
+
+            if (this->ui_.textEdit->document()->isEmpty() &&
+                this->channelView_->handleAutoModReviewKey(event))
+            {
+                event->accept();
+                return;
             }
 
 #if MOLTORINO_ENABLE_CHANNEL_POINT_REWARDS
@@ -3002,6 +3060,15 @@ void SplitInput::updateCompletionPopup()
     auto &edit = *this->ui_.textEdit;
     const auto text = edit.toPlainText();
     const auto cursorPosition = edit.textCursor().position();
+    // Potat channel records are only fetched once the user types in a channel.
+    if (!text.isEmpty() && channel != nullptr &&
+        channel->getType() == Channel::Type::Twitch)
+    {
+        if (auto *potat = getApp()->getPotatCommands())
+        {
+            potat->ensureChannel(channel->getName());
+        }
+    }
     this->updateCommandArgumentHint(text, cursorPosition);
     if (!showEmoteCompletion && !showUsernameCompletion &&
         !showCommandCompletion)
@@ -3072,10 +3139,6 @@ void SplitInput::updateCompletionPopup()
                 selectedChannel != nullptr &&
                 selectedChannel->getType() == Channel::Type::Twitch;
             auto *potat = potatChannel ? getApp()->getPotatCommands() : nullptr;
-            if (potat != nullptr)
-            {
-                potat->ensureChannel(selectedChannel->getName());
-            }
             const auto isBot =
                 queryPreview.startsWith('$') ||
                 (potatChannel &&
@@ -3740,6 +3803,40 @@ void SplitInput::insertText(const QString &text)
     this->ui_.textEdit->insertPlainText(text);
 }
 
+void SplitInput::setWhisperTarget(const QString &username) const
+{
+    auto cursor = this->ui_.textEdit->textCursor();
+    cursor.beginEditBlock();
+    cursor.movePosition(QTextCursor::Start);
+    const auto input = this->getInputText();
+    if (TWITCH_WHISPER_COMMANDS.contains(input.section(' ', 0, 0)))
+    {
+        auto prefixEnd = input.indexOf(' ');
+        if (prefixEnd < 0)
+        {
+            prefixEnd = input.size();
+        }
+        while (prefixEnd < input.size() && input[prefixEnd] == ' ')
+        {
+            ++prefixEnd;
+        }
+        while (prefixEnd < input.size() && input[prefixEnd] != ' ')
+        {
+            ++prefixEnd;
+        }
+        if (prefixEnd < input.size())
+        {
+            ++prefixEnd;
+        }
+        cursor.setPosition(static_cast<int>(prefixEnd),
+                           QTextCursor::KeepAnchor);
+    }
+    cursor.insertText("/w " + username + " ");
+    cursor.endEditBlock();
+    cursor.movePosition(QTextCursor::End);
+    this->ui_.textEdit->setTextCursor(cursor);
+}
+
 void SplitInput::hide()
 {
     if (this->isHidden())
@@ -4123,6 +4220,7 @@ void SplitInput::clearReplyTarget()
 {
     this->ui_.textEdit->setIgnoredCompletionPrefix({});
     this->replyTarget_.reset();
+    this->channelView_->clearReplyNavigationTarget();
     this->ui_.replyMessage->clearMessage();
     this->ui_.vbox->setSpacing(0);
     if (!this->isHidden())
@@ -4355,11 +4453,13 @@ void SplitInput::bindChannelPoints(TwitchChannel *channel)
         return;
     }
 
-    if (!channel->shouldShowChannelPoints())
+#if !MOLTORINO_ENABLE_CHANNEL_POINT_REWARDS
+    if (channel->hasUnlimitedChannelPoints())
     {
         this->clearChannelPointsDisplay();
         return;
     }
+#endif
 
     this->channelPointsLabelWanted_ = true;
     if (this->ui_.channelPointsLabel->text().isEmpty())
@@ -4405,9 +4505,32 @@ void SplitInput::clearChannelPointsDisplay()
 
 void SplitInput::updateChannelPointsDisplay(TwitchChannel *channel)
 {
-    if (!channel || !channel->shouldShowChannelPoints())
+    if (!channel)
     {
         this->clearChannelPointsDisplay();
+        return;
+    }
+
+    if (channel->hasUnlimitedChannelPoints())
+    {
+#if MOLTORINO_ENABLE_CHANNEL_POINT_REWARDS
+        this->channelPointsManualRefreshLoading_ = false;
+        const auto text = QStringLiteral("\u221E");
+        const auto tooltip =
+            QStringLiteral("Channel Points: unlimited in your own channel\n"
+                           "Click to open rewards");
+        if (this->ui_.channelPointsLabel->text() != text)
+        {
+            this->ui_.channelPointsLabel->setText(text);
+            this->updateActionRowCompactness();
+        }
+        if (this->ui_.channelPointsLabel->toolTip() != tooltip)
+        {
+            this->ui_.channelPointsLabel->setToolTip(tooltip);
+        }
+#else
+        this->clearChannelPointsDisplay();
+#endif
         return;
     }
 
@@ -4726,13 +4849,6 @@ void SplitInput::updateChannel()
         this->commandHintChannel_.reset();
         this->resolvedCommandHint_.reset();
         this->resolvedSupibotDescription_.clear();
-        if (selected->getType() == Channel::Type::Twitch)
-        {
-            if (auto *potat = getApp()->getPotatCommands())
-            {
-                potat->ensureChannel(selected->getName());
-            }
-        }
         this->updateCommandArgumentHint(
             this->ui_.textEdit->toPlainText(),
             this->ui_.textEdit->textCursor().position());

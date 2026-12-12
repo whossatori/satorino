@@ -28,6 +28,7 @@
 #include <QWheelEvent>
 #include <QWidget>
 
+#include <cstdint>
 #include <memory>
 #include <unordered_map>
 #include <unordered_set>
@@ -63,6 +64,11 @@ enum class PauseReason {
     Selection,
     DoubleClick,
     KeyboardModifier,
+};
+
+enum class ReplyTargetDirection : std::uint8_t {
+    Older,
+    Newer,
 };
 
 enum class FromTwitchLinkOpenChannelIn {
@@ -142,6 +148,15 @@ public:
 
     void setNukePreviewMessageIds(QSet<QString> messageIds);
     void clearNukePreview();
+    /// Navigate to the next replyable message in `direction`.
+    ///
+    /// This is used for hotkey navigation. It sets the normal reply target and
+    /// also tracks it for the navigation outline and scrolling.
+    void navigateReplyTarget(const MessagePtr &current,
+                             ReplyTargetDirection direction);
+
+    /// Clear the outline and scrolling state used by reply hotkey navigation.
+    void clearReplyNavigationTarget();
 
     /// Pausing
     bool pausable() const;
@@ -211,6 +226,7 @@ public:
     void setChannel(const ChannelPtr &underlyingChannel);
 
     void setFilters(const QList<QUuid> &ids);
+    void setMessagePredicate(std::function<bool(const MessagePtr &)> predicate);
     QList<QUuid> getFilterIds() const;
     FilterSetPtr getFilterSet() const;
 
@@ -251,6 +267,23 @@ public:
      **/
     void showUserInfoPopup(const QString &userName, MessagePlatform platform,
                            const QString &alternativePopoutChannel = {});
+
+    /// The selected review in the /automod queue, empty if none
+    const QString &autoModReviewSelectedKey() const;
+    void setAutoModReviewSelectedKey(QString key);
+    /// Moves the /automod selection up (direction < 0) or down. Returns false
+    /// if there's nothing to select.
+    bool selectAutoModReview(int direction, bool actionableOnly = false);
+    bool approveSelectedAutoMod();
+    bool denySelectedAutoMod();
+    bool retrySelectedAutoMod();
+    bool openSelectedAutoModUsercard();
+    bool copySelectedAutoModDetails();
+    bool timeoutSelectedAutoMod();
+    bool banSelectedAutoMod();
+    /// Handles the /automod keyboard shortcuts. Returns true if the key was
+    /// used (or would be, for a ShortcutOverride event).
+    bool handleAutoModReviewKey(QKeyEvent *event);
 
     /**
      * @brief This method is meant to be used when filtering out channels.
@@ -321,6 +354,7 @@ protected:
 
     void hideEvent(QHideEvent * /*event*/) override;
     void showEvent(QShowEvent *event) override;
+    void keyPressEvent(QKeyEvent *event) override;
 
     void handleLinkClick(QMouseEvent *event, const Link &link,
                          MessageLayout *layout);
@@ -329,8 +363,7 @@ protected:
                          QPointF &relativePos, int &index);
 
 private:
-    struct InternalCtor {
-    };
+    struct InternalCtor {};
 
     ChannelView(InternalCtor tag, QWidget *parent, Split *split,
                 Context context, size_t messagesLimit);
@@ -352,6 +385,38 @@ private:
     void updateScrollWidgetGeometries();
 
     void drawMessages(QPainter &painter, const QRegion &area);
+    /// Frees the buffers and layout elements of the messages that were on
+    /// screen during the last paint
+    void clearMessageCaches();
+    /// Lays out a single message with the settings used for visible messages
+    void relayoutMessage(MessageLayout &layout);
+
+    /// Return the scroll position which places the bottom of the target at the
+    /// bottom of the visible message area.
+    qreal scrollPositionForReplyTarget(
+        const std::vector<MessageLayoutPtr> &messages, size_t targetIndex,
+        int visibleHeight);
+
+    /// Set the target used by reply hotkey navigation.
+    ///
+    /// Clearing the target returns to the bottom if navigation started there
+    /// and the user has not scrolled away.
+    void setReplyNavigationTarget(const MessagePtr &target);
+
+    /// Queue scrolling until drawing has finished.
+    ///
+    /// The scroll is cancelled if the target or scrollbar changes first.
+    void queueReplyNavigationTargetScroll(qreal position);
+
+    /// Update reply navigation after the scrollbar changes.
+    ///
+    /// This cancels any queued reveal and records whether cancelling should
+    /// return to the bottom.
+    void updateReplyNavigationScrollState();
+
+    void updateScrollbarLastMessageMarker(
+        const std::vector<MessageLayoutPtr> &messages);
+
     void setSelection(const SelectionItem &start, const SelectionItem &end);
     void setSelection(const Selection &newSelection);
     void selectWholeMessage(MessageLayout *layout, int &messageIndex);
@@ -372,6 +437,10 @@ private:
     void maybeAutoTranslateMessage(const MessagePtr &message);
 
     int getLayoutWidth() const;
+    MessageLayoutContext makeLayoutContext(const Message &message,
+                                           MessageElementFlags flags,
+                                           Channel *selectedChannel,
+                                           int width) const;
     void updatePauses();
     void unpaused();
 
@@ -457,6 +526,20 @@ private:
     bool showScrollBar_ = false;
 
     FilterSetPtr channelFilters_;
+    std::function<bool(const MessagePtr &)> messagePredicate_;
+
+    bool isAutoModReviewChannel() const;
+    bool isSelectedAutoModReview(const Message &message) const;
+    bool isAutoModReviewVisible(const QString &key);
+    /// Replays the /automod queue so resolved reviews drop out
+    void refilterAutoModQueue();
+    void showAutoModTimeoutMenu(const QString &key, const QPoint &globalPos);
+    bool confirmAutoModBan(const QString &key);
+    QString autoModReviewDetails(const QString &key) const;
+
+    QString autoModReviewSelectedKey_;
+    // a review changed while hidden, refilter when shown again
+    bool autoModReviewDirty_ = false;
 
     // Returns true if message should be included
     bool shouldIncludeMessage(const MessagePtr &message) const;
@@ -496,6 +579,12 @@ private:
     QPointF lastMiddlePressPosition_;
     QPointF currentMousePosition_;
     QTimer scrollTimer_;
+
+    MessagePtr replyNavigationTarget_;
+    bool returnToLatestMessagesAfterReplyNavigation_ = false;
+    bool revealReplyNavigationTarget_ = false;
+    size_t replyNavigationRevealGeneration_ = 0;
+    bool scrollingToReplyNavigationTarget_ = false;
 
     // We're only interested in the pointer, not the contents
     MessageLayout *highlightedMessage_ = nullptr;

@@ -135,9 +135,9 @@ Message::ClientDetectionStatus performClientDetection(const QString &nonce)
         return Status::Abnormal;
     }
 
-    if (nonce.size() >= 8 && nonce.size() <= 12)
+    if (nonce.size() >= 8 && nonce.size() <= 13)
     {
-        // matches /[a-z0-9]{8,12}/
+        // matches /[a-z0-9]{8,13}/
         const bool mobile =
             std::all_of(nonce.cbegin(), nonce.cend(), [](QChar c) {
                 return isDigit(c) || isLowerLetter(c);
@@ -207,9 +207,10 @@ constexpr QStringView ANONYMOUS_GIFTER_ID = u"274598607";
 
 /// MessageFlag::Subscription message types
 const QSet<QString> SUB_MESSAGE_TYPES{
-    "sub",      //
-    "subgift",  //
-    "resub",    // resub messages
+    "sub",             //
+    "subgift",         //
+    "resub",           // resub messages
+    "submysterygift",  //
 };
 
 bool hasBadge(const QString &badges, const QString &badgeName)
@@ -590,9 +591,40 @@ void appendBadges(MessageBuilder *builder,
         badgeEl->setTooltip(tooltip);
         badgeEl->setTwitchBadge(badge.key_, badge.value_);
     }
+}
 
-    builder->message().twitchBadges = badges;
-    builder->message().twitchBadgeInfos = badgeInfos;
+/// Parses the moderator and VIP badges the author has in the source channel
+/// of a shared chat message.
+std::vector<TwitchBadge> parseSharedChatBadges(Communi::TagsRef tags)
+{
+    auto badges = parseBadgeTag(tags, "source-badges");
+    std::erase_if(badges, [](const auto &badge) {
+        return badge.key_ != "moderator" && badge.key_ != "vip" &&
+               badge.key_ != "lead_moderator";
+    });
+    return badges;
+}
+
+/// Parses the badges of the author. For shared messages, this includes the
+/// moderator and VIP badges from the source channel.
+std::vector<TwitchBadge> parseAuthorBadges(Communi::TagsRef tags,
+                                           MessageFlags flags)
+{
+    auto badges = parseBadgeTag(tags);
+    if (!flags.has(MessageFlag::SharedMessage))
+    {
+        return badges;
+    }
+
+    auto authorBadges = parseSharedChatBadges(tags);
+    for (auto &badge : badges)
+    {
+        if (std::ranges::find(authorBadges, badge) == authorBadges.end())
+        {
+            authorBadges.push_back(std::move(badge));
+        }
+    }
+    return authorBadges;
 }
 
 std::vector<TwitchBadge> appendSharedChatBadges(
@@ -602,12 +634,6 @@ std::vector<TwitchBadge> appendSharedChatBadges(
     auto appendedBadges = std::vector<TwitchBadge>{};
     for (const auto &badge : sharedBadges)
     {
-        if (badge.key_ != "moderator" && badge.key_ != "vip" &&
-            badge.key_ != "lead_moderator")
-        {
-            continue;
-        }
-
         auto badgeEmote = getTwitchBadge(badge, twitchChannel);
         if (!badgeEmote)
         {
@@ -756,8 +782,7 @@ struct TokenizedGif {
 struct TokenizedEmoji {
     EmotePtr emote;
 };
-struct TokenizedBreak {
-};
+struct TokenizedBreak {};
 
 /// Tokenizes `text` into words and special Twitch items (emotes).
 ///
@@ -883,6 +908,44 @@ void tokenizeWordsWithEmoji(QStringView text,
             [&](const TokenizedBreak &) {
                 visitor(TokenizedBreak{});
             }});
+}
+
+/// Moves the last emote (not emoji) after `contentStart` to the end of the
+/// message and makes it giant, like FFZ does for FFZ:GE rewards.
+void appendFfzGiantEmote(std::vector<std::unique_ptr<MessageElement>> &elements,
+                         size_t contentStart)
+{
+    for (auto i = elements.size(); i > contentStart; i--)
+    {
+        auto it = elements.begin() + static_cast<std::ptrdiff_t>(i - 1);
+        if (!(*it)->getFlags().has(MessageElementFlag::EmoteImage))
+        {
+            continue;
+        }
+
+        std::unique_ptr<MessageElement> giant;
+        if (auto *emote = dynamic_cast<EmoteElement *>(it->get()))
+        {
+            emote->setGiantEmoteKind(GiantEmoteKind::Ffz);
+            giant = std::move(*it);
+        }
+        else if (auto *layered = dynamic_cast<LayeredEmoteElement *>(it->get());
+                 layered != nullptr && !layered->getEmotes().empty())
+        {
+            // like FFZ, only the base emote becomes giant
+            giant = std::make_unique<EmoteElement>(
+                layered->getEmotes().front().ptr, layered->getFlags(),
+                layered->textElementColor(), GiantEmoteKind::Ffz);
+        }
+        else
+        {
+            continue;
+        }
+
+        elements.erase(it);
+        elements.push_back(std::move(giant));
+        return;
+    }
 }
 
 }  // namespace
@@ -1160,7 +1223,7 @@ MessageBuilder::MessageBuilder(TimeoutMessageTag, const QString &timeoutUser,
 
     this->message().messageText = messageText;
     this->message().searchText = messageText;
-    this->message().serverReceivedTime = time;
+    this->message().timestamp = time;
 }
 
 MessageBuilder::MessageBuilder(TimeoutMessageTag, const QString &username,
@@ -1210,7 +1273,7 @@ MessageBuilder::MessageBuilder(TimeoutMessageTag, const QString &username,
     this->emplaceSystemTextAndUpdate(text, fullText);
     this->message().messageText = fullText;
     this->message().searchText = fullText;
-    this->message().serverReceivedTime = time;
+    this->message().timestamp = time;
 }
 
 MessageBuilder::MessageBuilder(LiveUpdatesAddEmoteMessageTag /*unused*/,
@@ -1244,7 +1307,7 @@ MessageBuilder::MessageBuilder(LiveUpdatesAddEmoteMessageTag /*unused*/,
     this->message().loginName = actor;
     this->message().messageText = finalText;
     this->message().searchText = finalText;
-    this->message().serverReceivedTime = time;
+    this->message().timestamp = time;
 
     this->message().flags.set(MessageFlag::System);
     this->message().flags.set(MessageFlag::LiveUpdatesAdd);
@@ -1282,7 +1345,7 @@ MessageBuilder::MessageBuilder(LiveUpdatesRemoveEmoteMessageTag /*unused*/,
     this->message().loginName = actor;
     this->message().messageText = finalText;
     this->message().searchText = finalText;
-    this->message().serverReceivedTime = time;
+    this->message().timestamp = time;
 
     this->message().flags.set(MessageFlag::System);
     this->message().flags.set(MessageFlag::LiveUpdatesRemove);
@@ -1645,6 +1708,7 @@ std::pair<MessagePtr, HighlightAlert>
         Channel *channel)
 {
     MessageBuilder builder;
+    builder->channelName = channel->getName();
 
     builder.appendChannelPointRewardMessage(reward, isMod, isBroadcaster);
 
@@ -1652,7 +1716,7 @@ std::pair<MessagePtr, HighlightAlert>
     Communi::TagsRef tags(tagsMap);
     auto highlights = builder.parseHighlights(tags, "", {}, channel);
 
-    return {builder.release(), HighlightAlert{}};
+    return {builder.release(), highlights};
 }
 
 MessagePtr MessageBuilder::makeLiveMessage(const HelixMinimalUser &channel,
@@ -1716,6 +1780,94 @@ MessagePtr MessageBuilder::makeOfflineSystemMessage(
     builder.message().id = channel.id;
 
     return builder.release();
+}
+
+MessagePtr MessageBuilder::makeStreamTitleChangedSystemMessage(
+    const HelixMinimalUser &channel, const QString &newTitle)
+{
+    return makeStreamActionSystemMessage(
+        channel, newTitle.isEmpty()
+                     ? QString("cleared title")
+                     : QString("changed title to \"%1\"").arg(newTitle));
+}
+
+MessagePtr MessageBuilder::makeStreamGameChangedSystemMessage(
+    const HelixMinimalUser &channel, const QString &newGame)
+{
+    return makeStreamActionSystemMessage(
+        channel, newGame.isEmpty()
+                     ? QString("cleared game")
+                     : QString("changed game to %1").arg(newGame));
+}
+
+MessagePtr MessageBuilder::makeSharedChatSystemMessage(
+    const HelixMinimalUser &channel,
+    const std::vector<HelixMinimalUser> &participants)
+{
+    MessageBuilder builder;
+    const auto channelName = addStreamSystemMessageStart(builder, channel);
+    builder.emplace<TextElement>("is in shared chat with",
+                                 MessageElementFlag::Text,
+                                 MessageColor::System);
+
+    const auto displayMode = getSettings()->usernameDisplayMode.getEnum();
+    QStringList names;
+    for (const auto &participant : participants)
+    {
+        if (!names.isEmpty())
+        {
+            builder.emplace<TextElement>(",", MessageElementFlag::Text,
+                                         MessageColor::System);
+        }
+        const auto name = participant.formatted(displayMode);
+        names.append(name);
+        builder
+            .emplace<MentionElement>(name, participant.login,
+                                     MessageColor::System, MessageColor::System)
+            ->setTrailingSpace(false);
+    }
+
+    const auto text =
+        channelName + " is in shared chat with " + names.join(", ");
+    builder.message().messageText = text;
+    builder.message().searchText = text;
+
+    return builder.release();
+}
+
+MessagePtr MessageBuilder::makeSharedChatEndedSystemMessage(
+    const HelixMinimalUser &channel)
+{
+    return makeStreamActionSystemMessage(channel,
+                                         "is no longer in shared chat");
+}
+
+MessagePtr MessageBuilder::makeStreamActionSystemMessage(
+    const HelixMinimalUser &channel, const QString &action)
+{
+    MessageBuilder builder;
+    const auto channelName = addStreamSystemMessageStart(builder, channel);
+    builder.emplace<TextElement>(action, MessageElementFlag::Text,
+                                 MessageColor::System);
+    const auto text = channelName + ' ' + action;
+    builder.message().messageText = text;
+    builder.message().searchText = text;
+
+    return builder.release();
+}
+
+QString MessageBuilder::addStreamSystemMessageStart(
+    MessageBuilder &builder, const HelixMinimalUser &channel)
+{
+    const auto channelName =
+        channel.formatted(getSettings()->usernameDisplayMode.getEnum());
+    builder.emplace<TimestampElement>();
+    builder.message().flags.set(MessageFlag::System);
+    builder.message().flags.set(MessageFlag::DoNotTriggerNotification);
+    builder.emplace<MentionElement>(channelName, channel.login,
+                                    MessageColor::System, MessageColor::System,
+                                    MessageElementFlag::Username);
+    return channelName;
 }
 
 MessagePtr MessageBuilder::makeHostingSystemMessage(const QString &channelName,
@@ -1795,6 +1947,8 @@ MessagePtr MessageBuilder::makeDeletionMessageFromIRC(
                               MessageColor::Text)
         ->setLink({Link::JumpToMessage, originalMessage->id});
     builder.message().timeoutUser = originalMessage->loginName;
+    builder.message().platform = originalMessage->platform;
+    builder.message().channelName = originalMessage->channelName;
 
     const auto deletionText =
         QString("A message from %1 was deleted: %2")
@@ -1953,7 +2107,7 @@ MessagePtrMut MessageBuilder::makeClearChatMessage(const QDateTime &now,
     builder.emplace<TimestampElement>(now.time());
     builder->channelName = channelName;
     builder->count = count;
-    builder->serverReceivedTime = now;
+    builder->timestamp = now;
     builder.message().flags.set(
         MessageFlag::System, MessageFlag::DoNotTriggerNotification,
         MessageFlag::ClearChat, MessageFlag::ModerationAction);
@@ -2015,7 +2169,7 @@ std::pair<MessagePtrMut, HighlightAlert> MessageBuilder::makeIrcMessage(
 
     MessageBuilder builder;
     // calculate timestamp
-    builder->serverReceivedTime = calculateMessageTime(ircMessage);
+    builder->timestamp = calculateMessageTime(ircMessage);
 
     builder.parseUsernameColor(tags, userID);
     builder->userID = userID;
@@ -2043,6 +2197,7 @@ std::pair<MessagePtrMut, HighlightAlert> MessageBuilder::makeIrcMessage(
     MessageBuilder::parseRoomID(tags, twitchChannel);
     twitchChannel = builder.parseSharedChatInfo(tags, twitchChannel);
 
+    bool isFfzGiantEmote = false;
     // If it is a reward it has to be appended first
     if (!args.channelPointRewardId.isEmpty())
     {
@@ -2053,12 +2208,14 @@ std::pair<MessagePtrMut, HighlightAlert> MessageBuilder::makeIrcMessage(
         {
             builder.appendChannelPointRewardMessage(*reward, channel->isMod(),
                                                     channel->isBroadcaster());
+            isFfzGiantEmote =
+                !args.isGigantifiedEmote && reward->isFfzGiantEmote();
         }
         builder->flags.set(MessageFlag::RedeemedChannelPointReward);
     }
 
     builder.appendChannelName(channel);
-    builder->serverReceivedTime = calculateMessageTime(ircMessage);
+    builder->timestamp = calculateMessageTime(ircMessage);
 
     if (tags.has("client-nonce") && getSettings()->nonceFuckeryEnabled)
     {
@@ -2069,8 +2226,7 @@ std::pair<MessagePtrMut, HighlightAlert> MessageBuilder::makeIrcMessage(
         {
             auto link = linkparser::parse(nonceString);
 
-            builder.emplace<TimestampElement>(
-                builder->serverReceivedTime.time());
+            builder.emplace<TimestampElement>(builder->timestamp.time());
             builder.emplace<TextElement>(
                 "Abnormal nonce:", MessageElementFlag::ChannelPointReward,
                 MessageColor::System);
@@ -2121,7 +2277,7 @@ std::pair<MessagePtrMut, HighlightAlert> MessageBuilder::makeIrcMessage(
         builder.parseThread(content, tags, channel, thread, parent);
 
         // add timestamp
-        builder.emplace<TimestampElement>(builder->serverReceivedTime.time());
+        builder.emplace<TimestampElement>(builder->timestamp.time());
 
         const bool senderIsModerator =
             tags.getOrEmpty("user-type") == u"mod"_s ||
@@ -2260,6 +2416,8 @@ std::pair<MessagePtrMut, HighlightAlert> MessageBuilder::makeIrcMessage(
             }
         }
 
+        const auto contentStart = builder->elements.size();
+
         bool traditionalParsing = true;
         if (getSettings()->markdownParsing && !hasGif)
         {
@@ -2293,6 +2451,11 @@ std::pair<MessagePtrMut, HighlightAlert> MessageBuilder::makeIrcMessage(
         {
             builder.addWords(content, twitchSpecials, textState,
                              gigantifiedEmoteStart);
+        }
+
+        if (isFfzGiantEmote)
+        {
+            appendFfzGiantEmote(builder->elements, contentStart);
         }
 
         appendRepeatedMessageCounter(builder, channel, tags, content,
@@ -2537,10 +2700,11 @@ void MessageBuilder::addTwitchGif(const QString &id, QStringView originalText)
                 0.5),
         };
         this->emplace<LinebreakElement>(MessageElementFlag::TwitchGif);
+        // leafyrino scales Twitch GIFs in ScalingImageElement
         this->emplace<ScalingImageElement>(set, MessageElementFlag::TwitchGif,
                                            original)
             ->setLink(Link{Link::Url, link})
-            ->setTooltip(original.toHtmlEscaped());
+            ->setTooltip(u"<span>" % original.toHtmlEscaped() % u"</span>");
     }
     else
     {
@@ -2771,8 +2935,7 @@ void MessageBuilder::parseMessageTags(Communi::TagsRef tags,
                         };
 
                     this->emplace<TimestampElement>(
-                            this->message().serverReceivedTime.time(),
-                            timestampFlags)
+                            this->message().timestamp.time(), timestampFlags)
                         ->exhaustiveFlags = true;
 
                     auto displayName = tags.getOrEmpty("display-name");
@@ -2818,7 +2981,7 @@ void MessageBuilder::parseMessageTags(Communi::TagsRef tags,
             }
 
             this->emplace<TimestampElement>(
-                    this->message().serverReceivedTime.time(),
+                    this->message().timestamp.time(),
                     MessageElementFlags{
                         MessageElementFlag::HeaderTimestamp,
                         MessageElementFlag::AnnouncementHeader,
@@ -2865,8 +3028,8 @@ void MessageBuilder::parseMessageTags(Communi::TagsRef tags,
                             MessageElementFlag::Mention,
                         };
 
-            this->emplace<TimestampElement>(
-                    this->message().serverReceivedTime.time(), timestampFlags)
+            this->emplace<TimestampElement>(this->message().timestamp.time(),
+                                            timestampFlags)
                 ->exhaustiveFlags = true;
 
             const auto messageText =
@@ -2955,7 +3118,17 @@ TwitchChannel *MessageBuilder::parseSharedChatInfo(Communi::TagsRef tags,
         return twitchChannel;
     }
 
-    if (auto optSourceRoom = tags.get("source-room-id"))
+    auto optSourceRoom = tags.get("source-room-id");
+    if (optSourceRoom && !optSourceRoom->isEmpty())
+    {
+        this->message().sharedChatSourceId = *optSourceRoom;
+    }
+    else if (!twitchChannel->roomId().isEmpty())
+    {
+        this->message().sharedChatSourceId = twitchChannel->roomId();
+    }
+
+    if (optSourceRoom)
     {
         const auto &sourceRoom = *optSourceRoom;
         if (twitchChannel->roomId() != sourceRoom)
@@ -3097,7 +3270,7 @@ HighlightAlert MessageBuilder::parseHighlights(Communi::TagsRef tags,
     }
 
     auto currentUser = getApp()->getAccounts()->twitch.getCurrent();
-    auto badges = parseBadgeTag(tags);
+    auto badges = parseAuthorBadges(tags, this->message().flags);
     auto [highlighted, highlightResult] = getApp()->getHighlights()->check({
         .args = args,
         .twitchBadges = badges,
@@ -3333,7 +3506,8 @@ MessageElement *MessageBuilder::appendParsedEmote(const EmotePtr &emote,
         if (gigantified)
         {
             return this->emplace<EmoteElement>(emote, MessageElementFlag::Emote,
-                                               this->textColor_, true);
+                                               this->textColor_,
+                                               GiantEmoteKind::Twitch);
         }
         this->appendEmote(emote);
         return &this->back();
@@ -3669,7 +3843,7 @@ void MessageBuilder::appendTwitchBadges(Communi::TagsRef tags,
             makeSharedChatBadge(sourceName, sourceProfilePicture, sourceLogin),
             MessageElementFlag::BadgeSharedChannel);
 
-        const auto sourceBadges = parseBadgeTag(tags, "source-badges");
+        const auto sourceBadges = parseSharedChatBadges(tags);
         const auto appendedBadges = appendSharedChatBadges(
             this, sourceBadges, sourceName, twitchChannel);
 
@@ -3687,6 +3861,10 @@ void MessageBuilder::appendTwitchBadges(Communi::TagsRef tags,
 
     auto badgeInfos = parseBadgeInfoTag(tags);
     appendBadges(this, badges, badgeInfos, twitchChannel);
+
+    this->message().twitchBadges =
+        parseAuthorBadges(tags, this->message().flags);
+    this->message().twitchBadgeInfos = std::move(badgeInfos);
 }
 
 void MessageBuilder::appendChatterinoBadges(const QString &userID)

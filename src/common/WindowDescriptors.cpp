@@ -13,7 +13,7 @@
 #include "util/Backup.hpp"
 #include "util/Expected.hpp"
 #include "util/MultiChannel.hpp"
-#include "util/QMagicEnum.hpp"
+#include "util/QMagicEnumTagged.hpp"
 #include "widgets/Window.hpp"
 
 #include <QFile>
@@ -124,6 +124,8 @@ SplitDescriptor SplitDescriptor::loadFromJSON(const QJsonObject &root)
     descriptor.server_ = data.value("server").toInt(-1);
     descriptor.anonymous_ = data.value("anonymous").toBool(false);
     descriptor.moderationMode_ = root.value("moderationMode").toBool();
+    descriptor.autoModChannelFilter_ =
+        data.value("autoModChannel").toString().trimmed().toLower();
     if (data.contains("channel"))
     {
         descriptor.channelName_ = data.value("channel").toString();
@@ -189,6 +191,10 @@ QJsonObject SplitDescriptor::toJson() const
     {
         data.insert("anonymous"_L1, true);
     }
+    if (!this->autoModChannelFilter_.isEmpty())
+    {
+        data.insert("autoModChannel"_L1, this->autoModChannelFilter_);
+    }
     if (this->type_ == u"kick")
     {
         data.insert("roomID", static_cast<qint64>(this->kickRoomID));
@@ -249,7 +255,8 @@ IndirectChannel SplitDescriptor::decodeChannel() const
         return getApp()->getTwitch()->getOrAddChannel(this->channelName_);
     };
 
-    auto type = qmagicenum::enumCast<Channel::Type>(this->type_);
+    auto type =
+        qmagicenum::SerializedName::enumCast<Channel::Type>(this->type_);
     if (!type)
     {
         return twitchChannel();
@@ -304,6 +311,61 @@ IndirectChannel SplitDescriptor::decodeChannel() const
     }
 
     return Channel::getEmpty();
+}
+
+void SplitDescriptor::setChannel(const IndirectChannel &chan)
+{
+    this->type_ = qmagicenum::SerializedName::enumNameString(chan.getType());
+    switch (chan.getType())
+    {
+        case Channel::Type::Twitch:
+        case Channel::Type::Misc:
+        case Channel::Type::YouTube:
+            this->channelName_ = chan.get()->getName();
+            break;
+
+        case Channel::Type::Kick: {
+            this->channelName_ = chan.get()->getName();
+            auto *kc = dynamic_cast<KickChannel *>(chan.get().get());
+            if (kc)
+            {
+                this->kickChannelID = kc->channelID();
+                this->kickRoomID = kc->roomID();
+                this->kickUserID = kc->userID();
+            }
+        }
+        break;
+
+        case Channel::Type::Multi: {
+            this->channelName_ = chan.get()->getName();
+            auto *mc = dynamic_cast<MultiChannel *>(chan.get().get());
+            if (mc)
+            {
+                for (const auto &child : mc->channels())
+                {
+                    this->children.emplace_back(child.descriptor());
+                }
+                this->mcIndicator = mc->indicatorMode();
+                this->mcIndex = mc->activeChannelIndex();
+                this->mcTintByPlatform = mc->tintByPlatform();
+                this->mcShowTwitchOverlays = mc->showTwitchOverlays();
+                this->mcCombinedViewerCount = mc->combinedViewerCount();
+            }
+        }
+        break;
+
+        case Channel::Type::TwitchWhispers:
+        case Channel::Type::TwitchWatching:
+        case Channel::Type::TwitchMentions:
+        case Channel::Type::TwitchLive:
+        case Channel::Type::TwitchAutomod:
+
+        // FIXME: Remove these (#5703)
+        case Channel::Type::None:
+        case Channel::Type::Direct:
+        case Channel::Type::TwitchEnd:
+            break;
+    }
 }
 
 SplitNodeDescriptor::SplitNodeDescriptor(SplitDescriptor descriptor)
@@ -402,6 +464,7 @@ TabDescriptor TabDescriptor::loadFromJSON(const QJsonObject &tabObj)
 
     // satorino: old layouts and non-boolean values default to unpinned.
     tab.pinned_ = tabObj.value("pinned").toBool(false);
+    tab.alwaysShow_ = tabObj.value("alwaysShow").toBool(false);
 
     QJsonObject splitRoot = tabObj.value("splits2").toObject();
 

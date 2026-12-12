@@ -108,12 +108,12 @@ enum class MessageElementFlag : int64_t {
     BadgeSatorino = (1LL << 53),
 
     Badges = BadgeGlobalAuthority | BadgePredictions | BadgeChannelAuthority |
-             BadgeSubscription | BadgeVanity | BadgeChatterino | BadgeSevenTV |
-             BadgeFfz | BadgeSharedChannel | BadgeBttv | BadgeHomiesSupporter |
-             BadgeHomies | BadgeHomiesCustom | BadgeMoltorino | BadgeFolhinha |
-             BadgeFfzAp | BadgeDankChat | BadgeChatsen | BadgeBluzyrino |
-             BadgeJilChat | BadgeBadgeHQ | BadgeLimerino | BadgeCyex |
-             BadgeSatorino,
+        BadgeSubscription | BadgeVanity | BadgeChatterino | BadgeSevenTV |
+        BadgeFfz | BadgeSharedChannel | BadgeBttv | BadgeHomiesSupporter |
+        BadgeHomies | BadgeHomiesCustom | BadgeMoltorino | BadgeFolhinha |
+        BadgeFfzAp | BadgeDankChat | BadgeChatsen | BadgeBluzyrino |
+        BadgeJilChat | BadgeBadgeHQ | BadgeLimerino | BadgeCyex |
+        BadgeSatorino,
 
     ChannelName = (1LL << 20),
 
@@ -138,7 +138,8 @@ enum class MessageElementFlag : int64_t {
 
     // used to check if links should be lowercased
     LowercaseLinks = (1LL << 29),
-    // Unused = (1LL << 30)
+    // only shown while the AutoMod review this element belongs to is selected
+    AutoModReviewExpanded = (1LL << 30),
     // Unused: (1LL << 31)
 
     // for elements of the message reply
@@ -171,7 +172,7 @@ enum class MessageElementFlag : int64_t {
     PlatformBadgeIfUnselected = (1LL << 52),
 
     Default = Timestamp | Badges | Username | BitsStatic | EmoteImage |
-              BitsAmount | Text | AlwaysShow,
+        BitsAmount | Text | AlwaysShow,
 };
 using MessageElementFlags = FlagsEnum<MessageElementFlag>;
 
@@ -214,6 +215,10 @@ public:
     /// should require the context flags to contain all flags of this element (true), as opposed
     /// to the context flag containing at least one of the flags of this element (false).
     bool exhaustiveFlags = false;
+
+    /// Offset of this element's text in Message::messageText, or -1 if the
+    /// element doesn't map to it. Used to paint Message::highlightMatches.
+    qsizetype messageTextOffset = -1;
 
 protected:
     MessageElement(MessageElementFlags flags);
@@ -298,8 +303,7 @@ private:
 class TextElement : public MessageElement
 {
 protected:
-    struct CloneTag {
-    };
+    struct CloneTag {};
 
 public:
     static constexpr std::string_view TYPE = "text";
@@ -544,6 +548,15 @@ private:
     EmotePtr emote_;
 };
 
+/// What made an emote giant.
+enum class GiantEmoteKind : std::uint8_t {
+    None,
+    /// Twitch's "Gigantify an Emote" power-up
+    Twitch,
+    /// A channel point reward with FFZ:GE in its title or prompt
+    Ffz,
+};
+
 // contains emote data and will pick the emote based on :
 //   a) are images for the emote type enabled
 //   b) which size it wants
@@ -554,12 +567,15 @@ public:
 
     EmoteElement(const EmotePtr &data, MessageElementFlags flags_,
                  const MessageColor &textElementColor = MessageColor::Text,
-                 bool gigantified = false);
+                 GiantEmoteKind giant = GiantEmoteKind::None);
 
     void addToContainer(MessageLayoutContainer &container,
                         const MessageLayoutContext &ctx) override;
     EmotePtr getEmote() const;
     bool isGigantified() const;
+    void setGiantEmoteKind(GiantEmoteKind giant);
+    /// Whether this emote is giant and the setting for its kind is enabled.
+    bool rendersGigantified() const;
 
     std::unique_ptr<MessageElement> clone() const override;
 
@@ -578,7 +594,7 @@ private:
     bool usingFallbackColor_ = false;
 
     EmotePtr emote_;
-    bool gigantified_ = false;
+    GiantEmoteKind giant_ = GiantEmoteKind::None;
 };
 
 // A LayeredEmoteElement represents multiple Emotes layered on top of each other.
@@ -728,8 +744,7 @@ protected:
 class TimestampElement : public MessageElement
 {
 protected:
-    struct CloneConstructorTag {
-    };
+    struct CloneConstructorTag {};
 
 public:
     static constexpr std::string_view TYPE = "timestamp";
@@ -792,6 +807,32 @@ private:
     bool targetIsCurrentUser_ = false;
 };
 
+enum class AutoModActionKind : std::uint8_t {
+    Timeout,
+    Ban,
+};
+
+/// A timeout or ban button on an AutoMod review, drawn like the inline
+/// moderation buttons
+class AutoModActionElement : public MessageElement
+{
+public:
+    static constexpr std::string_view TYPE = "automod-action";
+
+    AutoModActionElement(AutoModActionKind kind, int timeoutSeconds = 0,
+                         MessageElementFlags flags = MessageElementFlag::Text);
+
+    void addToContainer(MessageLayoutContainer &container,
+                        const MessageLayoutContext &ctx) override;
+    std::unique_ptr<MessageElement> clone() const override;
+    QJsonObject toJson() const override;
+    std::string_view type() const override;
+
+private:
+    AutoModActionKind kind_;
+    int timeoutSeconds_ = 0;
+};
+
 // Forces a linebreak
 class LinebreakElement : public MessageElement
 {
@@ -832,6 +873,17 @@ public:
 private:
     ImageSet images_;
     QString copyText_;
+};
+
+class TwitchGifElement : public ScalingImageElement
+{
+public:
+    TwitchGifElement(ImageSet images, QString copyText);
+
+    void addToContainer(MessageLayoutContainer &container,
+                        const MessageLayoutContext &ctx) override;
+
+    std::unique_ptr<MessageElement> clone() const override;
 };
 
 class ReplyCurveElement : public MessageElement

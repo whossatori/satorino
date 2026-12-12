@@ -38,6 +38,8 @@ public:
     bool shouldRunBrowserExtensionHost{};
 
     bool isFramelessEmbed{};
+    /// Loaded from chatterino-embed
+    bool isInjectedEmbed = false;
     std::optional<unsigned long long> parentWindowId{};
 
     bool dontSaveSettings{};
@@ -62,6 +64,11 @@ public:
     QStringList currentArguments() const;
     std::optional<WindowLayout> makeCustomChannelLayout(
         const QString &windowLayoutFile) const;
+
+    bool isAnyEmbed() const
+    {
+        return this->isFramelessEmbed || this->isInjectedEmbed;
+    }
 
 private:
     QStringList currentArguments_;

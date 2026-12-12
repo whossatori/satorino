@@ -63,6 +63,9 @@ struct SplitDescriptor {
     // Whether "Moderation Mode" (the sword icon) is enabled in this split or not
     bool moderationMode_{false};
 
+    // Channel the /automod queue is filtered to, empty for all channels
+    QString autoModChannelFilter_;
+
     std::optional<bool> spellCheckOverride;
 
     bool perSplitHidePinnedMessage_{false};
@@ -88,6 +91,7 @@ struct SplitDescriptor {
     QJsonObject toJson() const;
 
     IndirectChannel decodeChannel() const;
+    void setChannel(const IndirectChannel &chan);
 };
 
 struct SplitNodeDescriptor : SplitDescriptor {
@@ -126,6 +130,7 @@ struct TabDescriptor {
     bool selected_{false};
     bool highlightsEnabled_{true};
     bool pinned_{false};  // satorino: optional per-tab layout flag
+    bool alwaysShow_{false};
 
     std::optional<NodeDescriptor> rootNode_;
 
