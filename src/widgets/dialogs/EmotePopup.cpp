@@ -314,8 +314,13 @@ void addTwitchSubscriberEmotes(
     const TwitchPopupEmoteMap *broadcasterMetadata, const QString &searchWord = {},
     const QStringList &tags = {})
 {
+    const auto *settings = getSettings();
+    const satorino::TwitchPopupSubscriberGrouping grouping{
+        settings->satorinoSplitSubEmotesByTier.getValue(),
+        settings->satorinoSubEmoteFormatLayout.getEnum(),
+    };
     const auto groups = satorino::groupEmotePopup(
-        sortedPopupEmotes(emotes), satorino::twitchPopupSubscriberLabels(),
+        sortedPopupEmotes(emotes), satorino::twitchPopupSubscriberLabels(grouping),
         [&](const EmotePtr &emote) {
             TwitchPopupEmoteMetadata details;
             if (const auto entry = metadata.find(emote->name);
@@ -342,12 +347,40 @@ void addTwitchSubscriberEmotes(
                 }
             }
             return satorino::twitchPopupSubscriberGroup(details.tier,
-                                                        details.format);
+                                                        details.format, grouping);
         },
         [&](const EmotePtr &emote) {
             return emoteMatchesSearchAndTags(emote, searchWord, tags);
         });
-    addEmoteSubsections(channel, title, groups);
+    if (groups.empty())
+    {
+        return;
+    }
+    channel.addMessage(makeTitleMessage(title), MessageContext::Original);
+    QString sectionTitle;
+    for (const auto &group : groups)
+    {
+        const auto &[nextSection, rowTitle] = group.title;
+        const bool newSection = nextSection != sectionTitle;
+        if (newSection)
+        {
+            sectionTitle = nextSection;
+            if (!sectionTitle.isEmpty())
+            {
+                channel.addMessage(makeTitleMessage(sectionTitle),
+                                   MessageContext::Original);
+            }
+        }
+        if (!rowTitle.isEmpty() && !(newSection && rowTitle == sectionTitle))
+        {
+            channel.addMessage(makeTitleMessage(rowTitle),
+                               MessageContext::Original);
+        }
+        // Every nonempty format part is a distinct popup message. When parts
+        // share a section, this starts the next one on a new row without a title.
+        channel.addMessage(makeEmoteMessageSorted(group.emotes),
+                           MessageContext::Original);
+    }
 }
 
 void addTwitchEmoteSet(Channel &channel, const TwitchEmoteSet &set,
@@ -756,6 +789,27 @@ EmotePopup::EmotePopup(QWidget *parent)
                 this->twitchChannel_->ensureTwitchPopupEmotes();
             }
         });
+
+    getSettings()->satorinoSplitSubEmotesByTier.connect(
+        [this](bool splitByTier) {
+            if (this->twitchChannel_)
+            {
+                this->reloadEmotes();
+                if (splitByTier)
+                {
+                    this->twitchChannel_->ensureTwitchPopupEmotes();
+                }
+            }
+        },
+        this->signalHolder_, false);
+    getSettings()->satorinoSubEmoteFormatLayout.connect(
+        [this] {
+            if (this->twitchChannel_)
+            {
+                this->reloadEmotes();
+            }
+        },
+        this->signalHolder_, false);
 
     this->themeChangedEvent();
 }

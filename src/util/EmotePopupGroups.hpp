@@ -10,6 +10,9 @@
 
 #include <array>
 #include <cstddef>
+#include <optional>
+#include <span>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -52,27 +55,60 @@ TwitchPopupEmoteFormat twitchPopupEmoteFormat(const QJsonArray &formats);
 TwitchPopupSubscriptionTier twitchPopupSubscriptionTier(QStringView type,
                                                           QStringView tier);
 TwitchPopupEmoteSection twitchPopupEmoteSection(bool isSubLike, bool isBits);
-const std::array<QString, 12> &twitchPopupSubscriberLabels();
-std::size_t twitchPopupSubscriberGroup(TwitchPopupSubscriptionTier tier,
-                                       TwitchPopupEmoteFormat format);
+enum class TwitchPopupFormatLayout {
+    Mixed,
+    SeparateSections,
+    StaticOnTop,
+    AnimatedOnTop,
+};
+
+constexpr std::optional<std::string_view> qmagicenumDisplayName(
+    TwitchPopupFormatLayout layout) noexcept
+{
+    switch (layout)
+    {
+        case TwitchPopupFormatLayout::Mixed:
+            return "Mixed";
+        case TwitchPopupFormatLayout::SeparateSections:
+            return "Separate sections";
+        case TwitchPopupFormatLayout::StaticOnTop:
+            return "Same section, static on top";
+        case TwitchPopupFormatLayout::AnimatedOnTop:
+            return "Same section, animated on top";
+    }
+    return {};
+}
+
+struct TwitchPopupSubscriberGrouping {
+    bool splitByTier = true;
+    TwitchPopupFormatLayout formatLayout = TwitchPopupFormatLayout::SeparateSections;
+};
+
+struct TwitchPopupSubscriberLabel {
+    QString sectionTitle;
+    QString rowTitle;
+};
+
+std::span<const TwitchPopupSubscriberLabel> twitchPopupSubscriberLabels(
+    TwitchPopupSubscriberGrouping grouping = {});
+std::size_t twitchPopupSubscriberGroup(
+    TwitchPopupSubscriptionTier tier, TwitchPopupEmoteFormat format,
+    TwitchPopupSubscriberGrouping grouping = {});
 
 // satorino: popup-only stable partition; no widgets, sorting or source mutation.
-template <typename T>
+template <typename T, typename Label = QString>
 struct EmotePopupGroup {
-    QString title;
+    Label title;
     std::vector<T> emotes;
 };
 
 // The classifier returns an index into labels. Filtering happens before grouping,
 // so empty subsections disappear without changing label or surviving-item order.
-template <typename T, std::size_t GroupCount, typename Classifier,
-          typename Matcher>
-std::vector<EmotePopupGroup<T>> groupEmotePopup(
-    const std::vector<T> &emotes, const std::array<QString, GroupCount> &labels,
-    Classifier classify, Matcher matches)
+template <typename T, typename Labels, typename Classifier, typename Matcher>
+auto groupEmotePopup(const std::vector<T> &emotes, const Labels &labels,
+                     Classifier classify, Matcher matches)
 {
-    static_assert(GroupCount > 0);
-    std::array<std::vector<T>, GroupCount> buckets{};
+    std::vector<std::vector<T>> buckets(labels.size());
     for (const auto &emote : emotes)
     {
         if (matches(emote))
@@ -82,8 +118,8 @@ std::vector<EmotePopupGroup<T>> groupEmotePopup(
         }
     }
 
-    std::vector<EmotePopupGroup<T>> groups;
-    for (std::size_t i = 0; i < GroupCount; ++i)
+    std::vector<EmotePopupGroup<T, typename Labels::value_type>> groups;
+    for (std::size_t i = 0; i < labels.size(); ++i)
     {
         if (!buckets[i].empty())
         {

@@ -1139,6 +1139,11 @@ void TwitchChannel::setTwitchPopupEmotes(
 
 void TwitchChannel::ensureTwitchPopupEmotes()
 {
+    if (!getSettings()->satorinoSplitSubEmotesByTier)
+    {
+        return;
+    }
+
     const TwitchPopupEmoteRequest request{
         this->roomId(), this->twitchPopupEmotesGeneration_};
     if (getApp()->isTest() || request.roomId.isEmpty() ||
