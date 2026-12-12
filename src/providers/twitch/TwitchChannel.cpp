@@ -1004,6 +1004,7 @@ void TwitchChannel::refreshTwitchChannelEmotes(bool manualRefresh)
 
     if (manualRefresh)
     {
+        ++this->twitchPopupEmotesGeneration_;
         getApp()->getAccounts()->twitch.getCurrent()->reloadEmotes(this);
     }
 
@@ -1070,9 +1071,11 @@ void TwitchChannel::refreshTwitchChannelEmotes(bool manualRefresh)
             {
                 return;
             }
+            const TwitchPopupEmoteRequest popupRequest{
+                requestRoomId, self->twitchPopupEmotesGeneration_};
             getHelix()->getChannelEmotes(
-                self->roomId(),
-                [weak, makeEmotes](const auto &emotes) {
+                requestRoomId,
+                [weak, makeEmotes, popupRequest](const auto &emotes) {
                     auto self = weak.lock();
                     if (!self)
                     {
@@ -1081,6 +1084,7 @@ void TwitchChannel::refreshTwitchChannelEmotes(bool manualRefresh)
 
                     self->localTwitchEmotes_.set(
                         std::make_shared<EmoteMap>(makeEmotes(emotes)));
+                    self->setTwitchPopupEmotes(popupRequest, emotes);
                 },
                 [weak] {
                     auto self = weak.lock();
@@ -1095,6 +1099,83 @@ void TwitchChannel::refreshTwitchChannelEmotes(bool manualRefresh)
             qCWarning(chatterinoTwitch)
                 << "Failed to get following status:" << error;
         });
+}
+
+const TwitchPopupEmoteMap &TwitchChannel::twitchPopupEmotes() const
+{
+    static const TwitchPopupEmoteMap empty;
+    if (this->twitchPopupEmotesLoaded_ &&
+        this->twitchPopupEmotesLoaded_->roomId == this->roomId())
+    {
+        return this->twitchPopupEmotes_;
+    }
+    return empty;
+}
+
+void TwitchChannel::setTwitchPopupEmotes(
+    const TwitchPopupEmoteRequest &request,
+    const std::vector<HelixChannelEmote> &emotes)
+{
+    if (this->roomId() != request.roomId ||
+        this->twitchPopupEmotesGeneration_ != request.generation)
+    {
+        return;
+    }
+
+    TwitchPopupEmoteMap metadata;
+    for (const auto &emote : emotes)
+    {
+        if (emote.type == u"subscriptions" || emote.type == u"follower")
+        {
+            metadata.try_emplace(
+                EmoteName{TwitchEmotes::cleanUpEmoteCode(emote.name)},
+                twitchPopupEmoteMetadata(emote));
+        }
+    }
+    this->twitchPopupEmotes_ = std::move(metadata);
+    this->twitchPopupEmotesLoaded_ = request;
+    this->twitchPopupEmotesChanged.invoke();
+}
+
+void TwitchChannel::ensureTwitchPopupEmotes()
+{
+    if (!getSettings()->satorinoSplitSubEmotesByTier)
+    {
+        return;
+    }
+
+    const TwitchPopupEmoteRequest request{
+        this->roomId(), this->twitchPopupEmotesGeneration_};
+    if (getApp()->isTest() || request.roomId.isEmpty() ||
+        this->twitchPopupEmotesLoaded_ == request ||
+        this->twitchPopupEmotesInFlight_ == request ||
+        !getApp()->getAccounts()->twitch.getCurrent()->hasEmoteSet(
+            EmoteSetId{TWITCH_SUB_EMOTE_SET_PREFIX % request.roomId}))
+    {
+        return;
+    }
+
+    // Get User Emotes provides access and format, but no documented sub tier.
+    // Only fetch metadata for the channel whose popup was opened.
+    this->twitchPopupEmotesInFlight_ = request;
+    const auto weak = this->weakFromThis();
+    const auto finish = [weak, request] {
+        if (auto self = weak.lock();
+            self && self->twitchPopupEmotesInFlight_ == request)
+        {
+            self->twitchPopupEmotesInFlight_.reset();
+        }
+    };
+    getHelix()->getChannelEmotes(
+        request.roomId,
+        [weak, request, finish](const auto &emotes) {
+            finish();
+            if (auto self = weak.lock())
+            {
+                self->setTwitchPopupEmotes(request, emotes);
+            }
+        },
+        finish);
 }
 
 void TwitchChannel::refreshBTTVChannelEmotes(bool manualRefresh)
@@ -2630,6 +2711,7 @@ void TwitchChannel::setRoomId(const QString &id)
     if (*this->roomID_.accessConst() != id)
     {
         *this->roomID_.access() = id;
+        ++this->twitchPopupEmotesGeneration_;
         // This is intended for tests and benchmarks. See comment in constructor.
         if (!getApp()->isTest())
         {

@@ -239,6 +239,8 @@ void addEmotes(Channel &channel, auto &&emotes, const QString &title)
 // satorino: reuse the exact title/emote messages used by emoji categories.
 bool emoteMatchesSearchAndTags(const EmotePtr &emote, const QString &queryText,
                                const QStringList &queryTags);
+EmoteMap filterEmoteMap(const QString &text, const QStringList &tags,
+                        const EmoteMap &emotes);
 
 std::vector<EmotePtr> sortedPopupEmotes(const EmoteMap &map)
 {
@@ -306,16 +308,122 @@ void addTwitchGlobalEmotes(Channel &channel, const TwitchEmoteSet &set,
     addEmoteSubsections(channel, title, groups);
 }
 
+void addTwitchSubscriberEmotes(
+    Channel &channel, const EmoteMap &emotes, const QString &title,
+    const TwitchPopupEmoteMap &metadata,
+    const TwitchPopupEmoteMap *broadcasterMetadata, const QString &searchWord = {},
+    const QStringList &tags = {})
+{
+    const auto *settings = getSettings();
+    const satorino::TwitchPopupSubscriberGrouping grouping{
+        settings->satorinoSplitSubEmotesByTier.getValue(),
+        settings->satorinoSubEmoteFormatLayout.getEnum(),
+    };
+    const auto groups = satorino::groupTwitchPopupSubscriberEmotes(
+        sortedPopupEmotes(emotes), grouping,
+        [&](const EmotePtr &emote) {
+            TwitchPopupEmoteMetadata details;
+            if (const auto entry = metadata.find(emote->name);
+                entry != metadata.end())
+            {
+                details = entry->second;
+            }
+            if (broadcasterMetadata && !details.id.string.isEmpty())
+            {
+                const auto entry = broadcasterMetadata->find(emote->name);
+                if (entry != broadcasterMetadata->end() &&
+                    entry->second.id == details.id)
+                {
+                    if (entry->second.tier !=
+                        satorino::TwitchPopupSubscriptionTier::Unknown)
+                    {
+                        details.tier = entry->second.tier;
+                    }
+                    if (details.format ==
+                        satorino::TwitchPopupEmoteFormat::Unknown)
+                    {
+                        details.format = entry->second.format;
+                    }
+                }
+            }
+            return std::pair{details.tier, details.format};
+        },
+        [&](const EmotePtr &emote) {
+            return emoteMatchesSearchAndTags(emote, searchWord, tags);
+        });
+    if (groups.empty())
+    {
+        return;
+    }
+    channel.addMessage(makeTitleMessage(title), MessageContext::Original);
+    QString sectionTitle;
+    for (const auto &group : groups)
+    {
+        const auto &[nextSection, rowTitle] = group.title;
+        const bool newSection = nextSection != sectionTitle;
+        if (newSection)
+        {
+            sectionTitle = nextSection;
+            if (!sectionTitle.isEmpty())
+            {
+                channel.addMessage(makeTitleMessage(sectionTitle),
+                                   MessageContext::Original);
+            }
+        }
+        if (!rowTitle.isEmpty() && !(newSection && rowTitle == sectionTitle))
+        {
+            channel.addMessage(makeTitleMessage(rowTitle),
+                               MessageContext::Original);
+        }
+        // Every nonempty format part is a distinct popup message. When parts
+        // share a section, this starts the next one on a new row without a title.
+        channel.addMessage(makeEmoteMessageSorted(group.emotes),
+                           MessageContext::Original);
+    }
+}
+
+void addTwitchEmoteSet(Channel &channel, const TwitchEmoteSet &set,
+                      const QString &title,
+                      const TwitchPopupEmoteMap *broadcasterMetadata = nullptr,
+                      const QString &searchWord = {}, const QStringList &tags = {})
+{
+    using enum satorino::TwitchPopupEmoteSection;
+    switch (satorino::twitchPopupEmoteSection(set.isSubLike, set.isBits))
+    {
+        case Global:
+            addTwitchGlobalEmotes(channel, set, title, searchWord, tags);
+            break;
+        case Subscriber:
+            addTwitchSubscriberEmotes(channel, set.emotes, title,
+                                       set.satorinoPopupMetadata,
+                                       broadcasterMetadata, searchWord, tags);
+            break;
+        case Bits:
+            if (searchWord.isEmpty() && tags.isEmpty())
+            {
+                addEmotes(channel, set.emotes, title);
+            }
+            else
+            {
+                auto filtered = filterEmoteMap(searchWord, tags, set.emotes);
+                if (!filtered.empty())
+                {
+                    addEmotes(channel, std::move(filtered), title);
+                }
+            }
+            break;
+    }
+}
+
 void addTwitchEmoteSets(const std::shared_ptr<const EmoteMap> &local,
                         const std::shared_ptr<const TwitchEmoteSetMap> &sets,
                         Channel &globalChannel, Channel &subChannel,
                         const QString &currentChannelID,
-                        const QString &channelName)
+                        const QString &channelName,
+                        const TwitchPopupEmoteMap &broadcasterMetadata)
 {
-    if (!local->empty())
-    {
-        addEmotes(subChannel, *local, channelName % u" (Follower)");
-    }
+    addTwitchSubscriberEmotes(subChannel, *local, channelName % u" (Follower)",
+                               broadcasterMetadata, nullptr);
 
     std::vector<
         std::pair<QString, std::reference_wrapper<const TwitchEmoteSet>>>
@@ -325,7 +433,7 @@ void addTwitchEmoteSets(const std::shared_ptr<const EmoteMap> &local,
     {
         if (set.owner->id == currentChannelID)
         {
-            addEmotes(subChannel, set.emotes, set.title());
+            addTwitchEmoteSet(subChannel, set, set.title(), &broadcasterMetadata);
         }
         else
         {
@@ -339,15 +447,8 @@ void addTwitchEmoteSets(const std::shared_ptr<const EmoteMap> &local,
 
     for (const auto &[title, set] : sortedSets)
     {
-        // satorino: preserve sub/bits sections; subdivide the existing globals.
-        if (set.get().isSubLike)
-        {
-            addEmotes(subChannel, set.get().emotes, title);
-        }
-        else
-        {
-            addTwitchGlobalEmotes(globalChannel, set.get(), title);
-        }
+        auto &target = set.get().isSubLike ? subChannel : globalChannel;
+        addTwitchEmoteSet(target, set.get(), title);
     }
 }
 
@@ -682,7 +783,32 @@ EmotePopup::EmotePopup(QWidget *parent)
                 return;
             }
             this->reloadEmotes();
+            if (this->twitchChannel_)
+            {
+                this->twitchChannel_->ensureTwitchPopupEmotes();
+            }
         });
+
+    getSettings()->satorinoSplitSubEmotesByTier.connect(
+        [this](bool splitByTier) {
+            if (this->twitchChannel_)
+            {
+                this->reloadEmotes();
+                if (splitByTier)
+                {
+                    this->twitchChannel_->ensureTwitchPopupEmotes();
+                }
+            }
+        },
+        this->signalHolder_, false);
+    getSettings()->satorinoSubEmoteFormatLayout.connect(
+        [this] {
+            if (this->twitchChannel_)
+            {
+                this->reloadEmotes();
+            }
+        },
+        this->signalHolder_, false);
 
     this->themeChangedEvent();
 }
@@ -784,6 +910,7 @@ void EmotePopup::loadChannel(ChannelPtr channel)
 {
     BenchmarkGuard guard("loadChannel");
 
+    this->channelConnections_.clear();
     this->channel_ = std::move(channel);
     this->twitchChannel_ = dynamic_cast<TwitchChannel *>(this->channel_.get());
     this->kickChannel_ = dynamic_cast<KickChannel *>(this->channel_.get());
@@ -802,6 +929,19 @@ void EmotePopup::loadChannel(ChannelPtr channel)
         std::make_shared<Channel>("", Channel::Type::None));
 
     this->reloadEmotes();
+    if (this->twitchChannel_)
+    {
+        this->channelConnections_.managedConnect(
+            this->twitchChannel_->twitchPopupEmotesChanged, [this] {
+                this->reloadEmotes();
+            });
+        this->channelConnections_.managedConnect(
+            this->twitchChannel_->roomIdAssigned, [this] {
+                this->reloadEmotes();
+                this->twitchChannel_->ensureTwitchPopupEmotes();
+            });
+        this->twitchChannel_->ensureTwitchPopupEmotes();
+    }
 }
 
 void EmotePopup::addFavouriteEmoji(const QString &shortCode)
@@ -967,7 +1107,7 @@ void EmotePopup::reloadEmotes()
             twitchChannel_->localTwitchEmotes(),
             *getApp()->getAccounts()->twitch.getCurrent()->accessEmoteSets(),
             *globalChannel, *subChannel, twitchChannel_->roomId(),
-            twitchChannel_->getName());
+            twitchChannel_->getName(), twitchChannel_->twitchPopupEmotes());
 
         // channel
         if (getSettings()->enableBTTVChannelEmotes)
@@ -1094,29 +1234,19 @@ void EmotePopup::filterTwitchEmotes(std::shared_ptr<Channel> searchChannel,
 {
     if (this->twitchChannel_)
     {
-        auto local = filterEmoteMap(searchWord, tags,
-                                    *this->twitchChannel_->localTwitchEmotes());
-        if (!local.empty())
-        {
-            addEmotes(*searchChannel, local,
-                      this->twitchChannel_->getName() % u" (Follower)");
-        }
+        const auto &metadata = this->twitchChannel_->twitchPopupEmotes();
+        const auto roomId = this->twitchChannel_->roomId();
+        addTwitchSubscriberEmotes(
+            *searchChannel, *this->twitchChannel_->localTwitchEmotes(),
+            this->twitchChannel_->getName() % u" (Follower)", metadata, nullptr,
+            searchWord, tags);
 
         for (const auto &[_id, set] :
              **getApp()->getAccounts()->twitch.getCurrent()->accessEmoteSets())
         {
-            // satorino: identical type groups for normal and search views.
-            if (!set.isSubLike)
-            {
-                addTwitchGlobalEmotes(*searchChannel, set, set.title(),
-                                      searchWord, tags);
-                continue;
-            }
-            auto filtered = filterEmoteMap(searchWord, tags, set.emotes);
-            if (!filtered.empty())
-            {
-                addEmotes(*searchChannel, std::move(filtered), set.title());
-            }
+            addTwitchEmoteSet(*searchChannel, set, set.title(),
+                              set.owner->id == roomId ? &metadata : nullptr,
+                              searchWord, tags);
         }
     }
     if (this->kickChannel_)

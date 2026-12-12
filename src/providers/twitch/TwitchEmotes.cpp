@@ -301,6 +301,15 @@ EmotePtr TwitchEmotes::getOrCreateEmote(const EmoteId &id,
     return shared;
 }
 
+TwitchPopupEmoteMetadata twitchPopupEmoteMetadata(const HelixChannelEmote &emote)
+{
+    return {
+        .id = EmoteId{emote.id},
+        .format = satorino::twitchPopupEmoteFormat(emote.formats),
+        .tier = satorino::twitchPopupSubscriptionTier(emote.type, emote.tier),
+    };
+}
+
 TwitchEmoteSetMeta getTwitchEmoteSetMeta(const HelixChannelEmote &emote)
 {
     bool isSub =
