@@ -319,8 +319,8 @@ void addTwitchSubscriberEmotes(
         settings->satorinoSplitSubEmotesByTier.getValue(),
         settings->satorinoSubEmoteFormatLayout.getEnum(),
     };
-    const auto groups = satorino::groupEmotePopup(
-        sortedPopupEmotes(emotes), satorino::twitchPopupSubscriberLabels(grouping),
+    const auto groups = satorino::groupTwitchPopupSubscriberEmotes(
+        sortedPopupEmotes(emotes), grouping,
         [&](const EmotePtr &emote) {
             TwitchPopupEmoteMetadata details;
             if (const auto entry = metadata.find(emote->name);
@@ -346,8 +346,7 @@ void addTwitchSubscriberEmotes(
                     }
                 }
             }
-            return satorino::twitchPopupSubscriberGroup(details.tier,
-                                                        details.format, grouping);
+            return std::pair{details.tier, details.format};
         },
         [&](const EmotePtr &emote) {
             return emoteMatchesSearchAndTags(emote, searchWord, tags);

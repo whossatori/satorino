@@ -129,4 +129,31 @@ auto groupEmotePopup(const std::vector<T> &emotes, const Labels &labels,
     return groups;
 }
 
+template <typename T, typename MetadataFor, typename Matcher>
+auto groupTwitchPopupSubscriberEmotes(const std::vector<T> &emotes,
+                                      TwitchPopupSubscriberGrouping grouping,
+                                      MetadataFor metadataFor, Matcher matches)
+{
+    bool hasKnownTier = false;
+    auto groups = groupEmotePopup(
+        emotes, twitchPopupSubscriberLabels(grouping),
+        [&](const T &emote) {
+            const auto [tier, format] = metadataFor(emote);
+            hasKnownTier |= tier != TwitchPopupSubscriptionTier::Unknown;
+            return twitchPopupSubscriberGroup(tier, format, grouping);
+        },
+        matches);
+
+    // Only matched emotes contribute tier metadata. The unknown-tier rows
+    // already have the same format labels and order as a block without tiers.
+    if (grouping.splitByTier && !hasKnownTier)
+    {
+        for (auto &group : groups)
+        {
+            group.title.sectionTitle.clear();
+        }
+    }
+    return groups;
+}
+
 }  // namespace chatterino::satorino

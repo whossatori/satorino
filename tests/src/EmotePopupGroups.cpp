@@ -373,11 +373,10 @@ TEST(EmotePopupGroups, TwitchSubscriberLayoutsKeepOrderAndHideEmptyParts)
                      << ", formatLayout="
                      << static_cast<int>(test.grouping.formatLayout));
         const auto rowsFor = [&](auto matches) {
-            const auto groups = groupEmotePopup(
-                emotes, twitchPopupSubscriberLabels(test.grouping),
-                [&](const Entry &emote) {
-                    return twitchPopupSubscriberGroup(emote.tier, emote.format,
-                                                     test.grouping);
+            const auto groups = groupTwitchPopupSubscriberEmotes(
+                emotes, test.grouping,
+                [](const Entry &emote) {
+                    return std::pair{emote.tier, emote.format};
                 },
                 matches);
             std::vector<Row> rows;
@@ -405,4 +404,72 @@ TEST(EmotePopupGroups, TwitchSubscriberLayoutsKeepOrderAndHideEmptyParts)
                   }).size(), 1U);
         EXPECT_TRUE(rowsFor([](const Entry &) { return false; }).empty());
     }
+}
+
+TEST(EmotePopupGroups, UnknownTierOnlyBlocksUseTheSameLayoutWithTiersOnOrOff)
+{
+    using Tier = TwitchPopupSubscriptionTier;
+    using Format = TwitchPopupEmoteFormat;
+    using Layout = TwitchPopupFormatLayout;
+    const std::vector formats{Format::Static, Format::Animated,
+                              Format::Unknown, Format::Static};
+    const auto metadata = [](Format format) {
+        return std::pair{Tier::Unknown, format};
+    };
+    const auto matches = [](Format) {
+        return true;
+    };
+
+    for (const auto layout : {Layout::Mixed, Layout::SeparateSections,
+                              Layout::StaticOnTop, Layout::AnimatedOnTop})
+    {
+        SCOPED_TRACE(static_cast<int>(layout));
+        const auto tiersOn = groupTwitchPopupSubscriberEmotes(
+            formats, {true, layout}, metadata, matches);
+        const auto tiersOff = groupTwitchPopupSubscriberEmotes(
+            formats, {false, layout}, metadata, matches);
+        ASSERT_FALSE(tiersOff.empty());
+        ASSERT_EQ(tiersOn.size(), tiersOff.size());
+        for (std::size_t i = 0; i < tiersOn.size(); ++i)
+        {
+            EXPECT_TRUE(tiersOn[i].title.sectionTitle.isEmpty());
+            EXPECT_EQ(tiersOn[i].title.rowTitle, tiersOff[i].title.rowTitle);
+            EXPECT_EQ(tiersOn[i].emotes, tiersOff[i].emotes);
+        }
+    }
+}
+
+TEST(EmotePopupGroups, FilteringDecidesWhetherVisibleEmotesNeedTierSections)
+{
+    using Tier = TwitchPopupSubscriptionTier;
+    using Format = TwitchPopupEmoteFormat;
+    const std::vector tiers{Tier::Tier2, Tier::Unknown};
+    const auto metadata = [](Tier tier) {
+        return std::pair{tier, Format::Animated};
+    };
+
+    const auto mixed = groupTwitchPopupSubscriberEmotes(
+        tiers, {}, metadata, [](Tier) {
+            return true;
+        });
+    ASSERT_EQ(mixed.size(), 2U);
+    EXPECT_TRUE(mixed[0].title.sectionTitle.isEmpty());
+    EXPECT_EQ(mixed[0].title.rowTitle, u"Tier 2 · Animated"_s);
+    EXPECT_EQ(mixed[1].title.sectionTitle, u"Other emotes"_s);
+    EXPECT_EQ(mixed[1].title.rowTitle, u"Animated"_s);
+    EXPECT_EQ(mixed[1].emotes, (std::vector{Tier::Unknown}));
+
+    const auto unknownOnly = groupTwitchPopupSubscriberEmotes(
+        tiers, {}, metadata, [](Tier tier) {
+            return tier == Tier::Unknown;
+        });
+    ASSERT_EQ(unknownOnly.size(), 1U);
+    EXPECT_TRUE(unknownOnly[0].title.sectionTitle.isEmpty());
+    EXPECT_EQ(unknownOnly[0].title.rowTitle, u"Animated"_s);
+    EXPECT_EQ(unknownOnly[0].emotes, mixed[1].emotes);
+
+    EXPECT_TRUE(groupTwitchPopupSubscriberEmotes(
+                    tiers, {}, metadata, [](Tier) {
+                        return false;
+                    }).empty());
 }
