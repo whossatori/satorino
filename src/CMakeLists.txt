@@ -594,6 +594,8 @@ set(SOURCE_FILES
 
         providers/potat/PotatCommands.cpp
         providers/potat/PotatCommands.hpp
+        providers/potat/PotatRequestQueue.cpp
+        providers/potat/PotatRequestQueue.hpp
 
         providers/supibot/SupibotCommands.cpp
         providers/supibot/SupibotCommands.hpp
