@@ -28,6 +28,7 @@
 #include <QRegularExpression>
 
 #include <atomic>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -395,6 +396,9 @@ public:
     std::shared_ptr<const EmoteMap> ffzEmotes() const;
     std::shared_ptr<const EmoteMap> seventvEmotes() const;
 
+    const TwitchPopupEmoteMap &twitchPopupEmotes() const;
+    void ensureTwitchPopupEmotes();
+
     void refreshTwitchChannelEmotes(bool manualRefresh);
     void refreshBTTVChannelEmotes(bool manualRefresh);
     void refreshFFZChannelEmotes(bool manualRefresh);
@@ -510,6 +514,7 @@ public:
     pajlada::Signals::NoArgSignal pollChanged;
     pajlada::Signals::NoArgSignal channelPointsChanged;
     pajlada::Signals::NoArgSignal followingStatusChanged;
+    pajlada::Signals::NoArgSignal twitchPopupEmotesChanged;
     pajlada::Signals::NoArgSignal raidChanged;
 
     const QString &lastChannelPointsError() const
@@ -760,6 +765,20 @@ protected:
     ThreadGuard tgFfzChannelBadges_;
 
 private:
+    struct TwitchPopupEmoteRequest {
+        QString roomId;
+        uint64_t generation{};
+        bool operator==(const TwitchPopupEmoteRequest &) const = default;
+    };
+
+    void setTwitchPopupEmotes(const TwitchPopupEmoteRequest &request,
+                              const std::vector<HelixChannelEmote> &emotes);
+    // GUI-thread-only metadata. Never used to grant access to an emote.
+    TwitchPopupEmoteMap twitchPopupEmotes_;
+    std::optional<TwitchPopupEmoteRequest> twitchPopupEmotesLoaded_;
+    std::optional<TwitchPopupEmoteRequest> twitchPopupEmotesInFlight_;
+    uint64_t twitchPopupEmotesGeneration_ = 0;
+
     // Badges
     UniqueAccess<std::map<QString, std::map<QString, EmotePtr>>>
         badgeSets_;  // "subscribers": { "0": ... "3": ... "6": ...

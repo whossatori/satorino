@@ -257,6 +257,9 @@ template SettingWidget *SettingWidget::dropdown<RecentMessagesApi>(
 template SettingWidget *SettingWidget::dropdown<satorino::GiftSubsDisplay>(
     const QString &label,
     EnumStringSetting<satorino::GiftSubsDisplay> &setting);
+template SettingWidget *SettingWidget::dropdown<satorino::TwitchPopupFormatLayout>(
+    const QString &label,
+    EnumStringSetting<satorino::TwitchPopupFormatLayout> &setting);
 template SettingWidget *SettingWidget::dropdown<TabStyle>(
     const QString &label, EnumStringSetting<TabStyle> &setting);
 template SettingWidget *SettingWidget::dropdown<ShowModerationState>(

@@ -77,6 +77,15 @@ void SatorinoPage::initLayout(GeneralPageView &layout)
         ->setTooltip("Fill the main window title with the animated satorino "
                      "paint. Turning this off stops its animation timer.")
         ->addTo(layout);
+    layout.addTitle("Emote popup");
+    SettingWidget::checkbox("Split sub emotes by tier",
+                            getSettings()->satorinoSplitSubEmotesByTier)
+        ->addKeywords({"Twitch", "follower", "emote popup"})
+        ->addTo(layout);
+    SettingWidget::dropdown("Animated and static sub emotes",
+                            getSettings()->satorinoSubEmoteFormatLayout)
+        ->addKeywords({"Twitch", "follower", "emote popup", "format"})
+        ->addTo(layout);
     this->addEmotePriority(layout);
     layout.addTitle("Chat");
     SettingWidget::dropdown("Community gift subs",

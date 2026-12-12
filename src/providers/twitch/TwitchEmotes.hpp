@@ -41,6 +41,17 @@ struct CheerEmoteSet {
     std::vector<CheerEmote> cheerEmotes;
 };
 
+struct TwitchPopupEmoteMetadata {
+    EmoteId id;
+    satorino::TwitchPopupEmoteFormat format =
+        satorino::TwitchPopupEmoteFormat::Unknown;
+    satorino::TwitchPopupSubscriptionTier tier =
+        satorino::TwitchPopupSubscriptionTier::Unknown;
+};
+
+using TwitchPopupEmoteMap = std::unordered_map<EmoteName, TwitchPopupEmoteMetadata,
+                                              EmoteNameHash, std::equal_to<>>;
+
 struct TwitchEmoteSet {
     std::shared_ptr<TwitchUser> owner;
 
@@ -54,12 +65,15 @@ struct TwitchEmoteSet {
     std::unordered_map<EmoteName, satorino::TwitchPopupEmoteCategory,
                        EmoteNameHash, std::equal_to<>>
         satorinoPopupCategories;
+    TwitchPopupEmoteMap satorinoPopupMetadata;
 
     QString title() const;
 };
 using TwitchEmoteSetMap = boost::unordered_flat_map<EmoteSetId, TwitchEmoteSet>;
 
 struct HelixChannelEmote;
+
+TwitchPopupEmoteMetadata twitchPopupEmoteMetadata(const HelixChannelEmote &emote);
 
 inline constexpr QStringView TWITCH_SUB_EMOTE_SET_PREFIX = u"x-c2-s-";
 inline constexpr QStringView TWITCH_BIT_EMOTE_SET_PREFIX = u"x-c2-b-";

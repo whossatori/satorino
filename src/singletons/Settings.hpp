@@ -23,6 +23,7 @@
 #include "controllers/sound/ISoundController.hpp"
 #include "providers/emoji/EmojiStyle.hpp"
 #include "singletons/Toasts.hpp"
+#include "util/EmotePopupGroups.hpp"
 #include "util/SatorinoGamesSettings.hpp"  // satorino: registered JSON game list
 #include "util/SatorinoFlags.hpp"          // satorino: local-only flag defaults
 #include "util/SatorinoSuspiciousUsers.hpp"  // satorino: native presentation defaults
@@ -1413,6 +1414,11 @@ public:
     // satorino: independent of 7TV/account settings; applied live by the label.
     BoolSetting satorinoAnimatedTitlePaint = {"/satorino/title/animatedPaint",
                                               true};
+    BoolSetting satorinoSplitSubEmotesByTier = {
+        "/satorino/emotePopup/splitSubEmotesByTier", true};
+    EnumStringSetting<satorino::TwitchPopupFormatLayout> satorinoSubEmoteFormatLayout = {
+        "/satorino/emotePopup/subEmoteFormatLayout",
+        satorino::TwitchPopupFormatLayout::SeparateSections};
 
 private:
     void updateModerationActions();
