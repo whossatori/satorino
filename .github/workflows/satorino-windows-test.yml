@@ -151,7 +151,7 @@ jobs:
               -DCHATTERINO_UPDATER=OFF `
               -DCHATTERINO_SPELLCHECK=On `
               ..
-          ninja -k 0
+          ninja
 
       - name: Package portable zip
         shell: pwsh
