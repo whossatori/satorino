@@ -253,9 +253,9 @@ void NotificationController::fetchFakeChannels()
                     }
                 }
             },
-            [batch]() {
-                qCWarning(chatterinoNotification)
-                    << "Failed to fetch live status for " << batch;
+            []() {
+                // satorino: keep the watched list out of diagnostics.
+                qCWarning(chatterinoNotification) << "Live status request failed";
             },
             []() {
 
@@ -268,9 +268,6 @@ void NotificationController::updateFakeChannel(
     // satorino: observe every login-based poll, including offline baselines.
     this->observeSatorinoLive(channelName, stream);
     bool live = stream.has_value();
-    qCDebug(chatterinoNotification).nospace().noquote()
-        << "[FakeTwitchChannel " << channelName
-        << "] New live status: " << stream.has_value();
 
     auto channelIt = this->fakeChannels_.find(channelName);
     bool isInitialUpdate = false;

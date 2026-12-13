@@ -35,13 +35,16 @@ public:
 private:
     struct Pending {
         QString endpoint;
-        QString userId;
+        QString ping;
         QJsonObject body;
         int retries = 0;
         bool test = false;
         std::function<void(QString)> result;
         QString login;
+        LiveEvent event = LiveEvent::GoLive;
     };
+    void sendEvent(LiveEvent event, const QString &name, const QString &body);
+    void publishTitles();
     void enqueue(Pending item);
     void pump();
     void completed(const NetworkResult &result);
@@ -55,6 +58,8 @@ private:
     QStringList watched_;
     QElapsedTimer clock_;
     QTimer timer_;
+    QTimer titleTimer_;
+    WebhookPacing pacing_;
     std::deque<Pending> queue_;
     bool active_ = false;
 };

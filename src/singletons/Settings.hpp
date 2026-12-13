@@ -1483,6 +1483,12 @@ public:
     BoolSetting satorinoLiveDesktop = {"/satorino/live/desktop", false};
     BoolSetting satorinoLiveDiscordEnabled = {"/satorino/live/discordEnabled",
                                               false};
+    // satorino: keep the original master switch and go-live ping key.
+    BoolSetting satorinoDiscordGoLive = {"/satorino/live/discord/goLive", true};
+    BoolSetting satorinoDiscordTitle = {"/satorino/live/discord/title", false};
+    BoolSetting satorinoDiscordOffline = {"/satorino/live/discord/offline", false};
+    QStringSetting satorinoDiscordTitlePing = {"/satorino/live/discord/titlePing", ""};
+    QStringSetting satorinoDiscordOfflinePing = {"/satorino/live/discord/offlinePing", ""};
     QStringSetting satorinoLiveDiscordUrl = {"/satorino/live/discordWebhook",
                                              ""};
     QStringSetting satorinoLiveDiscordUserId = {"/satorino/live/discordUserId",
