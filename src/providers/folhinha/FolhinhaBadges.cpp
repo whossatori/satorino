@@ -4,6 +4,8 @@
 
 #include "providers/folhinha/FolhinhaBadges.hpp"
 
+#include "util/SatorinoReload.hpp"  // satorino: manual reload completion
+
 #include "common/network/NetworkRequest.hpp"
 #include "common/network/NetworkResult.hpp"
 #include "common/Outcome.hpp"
@@ -186,10 +188,16 @@ void FolhinhaBadges::loadFolhinhaBadges()
 
     NetworkRequest(url)
         .concurrent()
-        .onSuccess([this](auto result) -> Outcome {
+        .onSuccess([this, ticket = satorino::ReloadScope::track("FolhinhaBot")](auto result) -> Outcome {
             auto jsonRoot = result.parseJson();
 
             this->applyBadgeJson(jsonRoot);
+            if (ticket && (jsonRoot.value("dev").isArray() ||
+                           jsonRoot.value("admins").isArray() ||
+                           jsonRoot.value("plus").isArray()))
+            {
+                ticket->succeed();
+            }
 
             // Process supporters
             // TODO: Re-enable supporter badges when ready

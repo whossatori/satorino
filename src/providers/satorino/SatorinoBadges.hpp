@@ -6,6 +6,8 @@
 
 #include "messages/Emote.hpp"
 
+#include "util/SatorinoReload.hpp"  // satorino: manual reload completion
+
 #include <QByteArray>
 #include <QObject>
 #include <QString>
@@ -41,6 +43,7 @@ private:
 
     pajlada::Signals::SignalHolder connections_;
     bool requestInFlight_ = false;
+    std::vector<satorino::ReloadTicket> reloadTickets_;
     QByteArray etag_;
     mutable std::shared_mutex mutex_;
     satorino::BadgeAssignments users_;

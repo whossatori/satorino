@@ -4,6 +4,8 @@
 
 #include "providers/twitch/TwitchBadges.hpp"
 
+#include "util/SatorinoReload.hpp"  // satorino: manual reload completion
+
 #include "Application.hpp"
 #include "common/Channel.hpp"
 #include "common/network/NetworkRequest.hpp"
@@ -52,7 +54,7 @@ void TwitchBadges::loadTwitchBadges(std::optional<ChannelPtr> messageChannel)
     }
 
     getHelix()->getGlobalBadges(
-        [this, messageChannel](auto globalBadges) {
+        [this, messageChannel, ticket = satorino::ReloadScope::track("Twitch badges")](auto globalBadges) {
             {
                 auto badgeSets = this->badgeSets_.access();
 
@@ -81,7 +83,11 @@ void TwitchBadges::loadTwitchBadges(std::optional<ChannelPtr> messageChannel)
                 }
             }
 
-            if (messageChannel.has_value())
+            if (ticket)
+            {
+                ticket->succeed();
+            }
+            else if (messageChannel.has_value())
             {
                 messageChannel.value()->addSystemMessage(
                     "Global Twitch badges loaded.");

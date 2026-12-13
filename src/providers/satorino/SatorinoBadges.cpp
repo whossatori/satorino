@@ -202,8 +202,16 @@ std::vector<EmotePtr> SatorinoBadges::getBadges(const QString &twitchId) const
 
 void SatorinoBadges::refresh()
 {
-    if (this->requestInFlight_ || !getSettings()->showBadgesSatorino ||
-        isAppAboutToQuit())
+    if (!getSettings()->showBadgesSatorino || isAppAboutToQuit())
+    {
+        return;
+    }
+    // satorino: join the existing feed request through any legacy fallback.
+    if (auto ticket = satorino::ReloadScope::track("Satorino"))
+    {
+        this->reloadTickets_.push_back(std::move(ticket));
+    }
+    if (this->requestInFlight_)
     {
         return;
     }
@@ -255,8 +263,16 @@ void SatorinoBadges::handleResponse(const NetworkResult &result, bool legacy)
     }
 
     this->requestInFlight_ = false;
+    const auto tickets = std::exchange(this->reloadTickets_, {});
+    const auto complete = [&tickets] {
+        for (const auto &ticket : tickets)
+        {
+            ticket->succeed();
+        }
+    };
     if (result.status() == 304 && !this->etag_.isEmpty())
     {
+        complete();
         return;
     }
 
@@ -269,6 +285,7 @@ void SatorinoBadges::handleResponse(const NetworkResult &result, bool legacy)
                 this->users_.swap(*users);
             }
             this->etag_ = result.etag();
+            complete();
             return;
         }
         qCWarning(chatterinoApp)

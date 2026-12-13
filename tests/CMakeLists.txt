@@ -104,6 +104,7 @@ set(test_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/src/EmotePopupGroups.cpp # satorino: stable popup subsection grouping
     ${CMAKE_CURRENT_LIST_DIR}/src/CyexBadges.cpp # satorino: Cyex badge catalog, assignments and backoff
     ${CMAKE_CURRENT_LIST_DIR}/src/CyexTvBadges.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/src/SatorinoReload.cpp # satorino: manual reload results
     ${CMAKE_CURRENT_LIST_DIR}/src/SatorinoBadges.cpp # satorino: public supporter badge feed
     ${CMAKE_CURRENT_LIST_DIR}/src/SatorinoStartupUpdate.cpp # satorino: release selection
     ${CMAKE_CURRENT_LIST_DIR}/src/TwitchJoinQueue.cpp # satorino: bounded IRC join retries

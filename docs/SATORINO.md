@@ -1489,3 +1489,17 @@ still requires a successful verification before uploading the image.
 Bash syntax and five simulated cases passed, including recovery,
 retry exhaustion, and immediate failure on a checksum error.
 A macOS runner build and real DMG verification are **NOT RUN**.
+
+## Manual reload results
+
+Settings → Satorino → Appearance → Show one message when reloading emotes and
+badges defaults on (/satorino/emotes/oneReloadMessage). The split hotkey and
+header menu group only the work they normally start. An empty provider or
+a channel with no emotes counts as a successful response. Failed or cancelled
+lookups replace the summary with the affected provider names. A skipped action
+with no work is silent. Turn this off for the original individual messages.
+
+Sync hot files include Split and SplitHeader, TwitchChannel, TwitchAccount,
+TwitchBadges, the BTTV, FFZ and 7TV loaders, Homies, Folhinha, Moltorino and
+Satorino badge refreshes. Preserve the SatorinoReload tickets through retries,
+pagination and feed fallback. Automatic updates do not open a reload scope.

@@ -4,6 +4,8 @@
 
 #include "providers/homies/HomiesBadges.hpp"
 
+#include "util/SatorinoReload.hpp"  // satorino: manual reload completion
+
 #include "Application.hpp"
 #include "common/Literals.hpp"
 #include "common/network/NetworkRequest.hpp"
@@ -35,16 +37,25 @@ constexpr auto HOMIES_USER_AGENT =
 constexpr auto HOMIES_BADGE_FRAME_LIFETIME = std::chrono::minutes{4};
 
 QJsonArray extractBadgesArray(const NetworkResult &result,
-                              const QString &sourceName)
+                              const QString &sourceName,
+                              const satorino::ReloadTicket &ticket)
 {
     const auto object = result.parseJson();
     if (!object.isEmpty() && object.contains("badges") &&
         object.value("badges").isArray())
     {
+        if (ticket)
+        {
+            ticket->succeed();
+        }
         return object.value("badges").toArray();
     }
 
     const auto array = result.parseJsonArray();
+    if (ticket && (!array.isEmpty() || result.getData().trimmed() == "[]"))
+    {
+        ticket->succeed();
+    }
     if (!array.isEmpty())
     {
         return array;
@@ -210,9 +221,9 @@ void HomiesBadges::loadHomiesBadges()
         .header("User-Agent", HOMIES_USER_AGENT)
         .timeout(5000)
         .concurrent()
-        .onSuccess([this](const NetworkResult &result) {
+        .onSuccess([this, ticket = satorino::ReloadScope::track("Homies")](const NetworkResult &result) {
             const auto badges = extractBadgesArray(
-                result, u"chatterinohomies.com/api/badges/list"_s);
+                result, u"chatterinohomies.com/api/badges/list"_s, ticket);
 
             BadgeMap badgeMap;
             BadgeStorage emotes;
@@ -246,9 +257,9 @@ void HomiesBadges::loadHomiesBadges()
         .header("User-Agent", HOMIES_USER_AGENT)
         .timeout(5000)
         .concurrent()
-        .onSuccess([this](const NetworkResult &result) {
+        .onSuccess([this, ticket = satorino::ReloadScope::track("Homies")](const NetworkResult &result) {
             const auto badges =
-                extractBadgesArray(result, u"itzalex.github.io/badges"_s);
+                extractBadgesArray(result, u"itzalex.github.io/badges"_s, ticket);
 
             BadgeMap badgeMap;
             BadgeStorage emotes;
@@ -282,9 +293,9 @@ void HomiesBadges::loadHomiesBadges()
         .header("User-Agent", HOMIES_USER_AGENT)
         .timeout(5000)
         .concurrent()
-        .onSuccess([this](const NetworkResult &result) {
+        .onSuccess([this, ticket = satorino::ReloadScope::track("Homies")](const NetworkResult &result) {
             const auto badges =
-                extractBadgesArray(result, u"itzalex.github.io/badges2"_s);
+                extractBadgesArray(result, u"itzalex.github.io/badges2"_s, ticket);
 
             BadgeMap badgeMap;
             BadgeStorage emotes;

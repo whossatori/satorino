@@ -4,6 +4,8 @@
 
 #include "widgets/splits/Split.hpp"
 
+#include "util/SatorinoReload.hpp"  // satorino: manual reload completion
+
 #include "Application.hpp"
 #include "common/Common.hpp"
 #include "common/QLogging.hpp"
@@ -554,34 +556,19 @@ void Split::addShortcuts()
          }},
         {"reloadEmotes",
          [this](const std::vector<QString> &arguments) -> QString {
-             auto reloadChannel = true;
-             auto reloadSubscriber = true;
-             auto reloadBadges = true;
-             if (!arguments.empty())
-             {
-                 const auto &arg = arguments.at(0);
-                 if (arg == "channel")
-                 {
-                     reloadSubscriber = false;
-                     reloadBadges = false;
-                 }
-                 else if (arg == "subscriber")
-                 {
-                     reloadChannel = false;
-                     reloadBadges = false;
-                 }
-             }
-
-             if (reloadChannel)
+             // satorino: both sub-actions share the same result on F5.
+             satorino::ReloadScope reload(this->getSelectedChannel());
+             const auto plan = satorino::reloadPlan(arguments);
+             if (plan.channel)
              {
                  this->header_->reloadChannelEmotes();
              }
-             if (reloadSubscriber)
+             if (plan.subscriber)
              {
                  this->header_->reloadSubscriberEmotes();
              }
 
-             if (reloadBadges)
+             if (plan.globalBadges)
              {
                  getApp()->getTwitchBadges()->loadTwitchBadges(
                      this->getChannel());

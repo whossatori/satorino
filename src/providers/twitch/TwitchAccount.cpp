@@ -4,6 +4,8 @@
 
 #include "providers/twitch/TwitchAccount.hpp"
 
+#include "util/SatorinoReload.hpp"  // satorino: manual reload completion
+
 #include "Application.hpp"
 #include "common/Channel.hpp"
 #include "common/network/NetworkResult.hpp"
@@ -465,6 +467,13 @@ void TwitchAccount::reloadEmotes(void *caller)
         return;
     }
 
+    // satorino: the signal still updates every consumer. A distinct non-null
+    // caller suppresses only the channel's legacy notice during this reload.
+    const auto ticket = satorino::ReloadScope::track("Twitch subscriber emotes");
+    if (ticket)
+    {
+        caller = ticket.get();
+    }
     CancellationToken token(false);
     this->emoteToken_ = token;
 
@@ -534,7 +543,7 @@ void TwitchAccount::reloadEmotes(void *caller)
 
     getHelix()->getUserEmotes(
         this->getUserId(), {},
-        [this, caller, emoteMap, sets, addEmote, nCalls](
+        [this, caller, emoteMap, sets, addEmote, nCalls, ticket](
             const auto &emotes, const auto &state) mutable {
             assert(emoteMap && sets);
             (*nCalls)++;
@@ -555,11 +564,15 @@ void TwitchAccount::reloadEmotes(void *caller)
 
                 *this->emotes_.access() = std::move(emoteMap);
                 *this->emoteSets_.access() = std::move(sets);
+                if (ticket)
+                {
+                    ticket->succeed();
+                }
                 getApp()->getAccounts()->twitch.emotesReloaded.invoke(caller,
                                                                       {});
             }
         },
-        [caller](const auto &error) {
+        [caller, ticket](const auto &error) {
             qDebug(chatterinoTwitch)
                 << "Failed to load Twitch emotes:" << error;
             getApp()->getAccounts()->twitch.emotesReloaded.invoke(
