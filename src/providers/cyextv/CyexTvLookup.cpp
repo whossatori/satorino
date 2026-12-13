@@ -159,7 +159,16 @@ Lookup LookupQueue::lookup(const QString &id, qint64 now)
     {
         this->batchAt_ = now + COALESCE_MS;
     }
-    auto pending = std::make_shared<Pending>();
+    std::shared_ptr<Pending> pending;
+    if (const auto *failed = this->failedRows_.object(id))
+    {
+        pending = failed->lock();
+        this->failedRows_.remove(id);
+    }
+    if (!pending)
+    {
+        pending = std::make_shared<Pending>();
+    }
     this->pending_.insert(id, pending);
     this->order_.push_back(id);
     return {.pending = std::move(pending), .wake = wake};
@@ -180,19 +189,20 @@ bool LookupQueue::catalogDue(qint64 now) const
     return now >= this->catalogAt_;
 }
 
-QStringList LookupQueue::start(qint64 now)
+Request LookupQueue::start(qint64 now)
 {
     this->nextStart_ = now + SPACING_MS;
-    QStringList batch;
-    if (!this->catalogDue(now))
+    if (this->catalogDue(now))
     {
-        while (!this->order_.empty() && batch.size() < MAX_BATCH)
-        {
-            batch.push_back(std::move(this->order_.front()));
-            this->order_.pop_front();
-        }
+        return {Request::Kind::Catalog, {}};
     }
-    return batch;
+    Request request{Request::Kind::Users, {}};
+    while (!this->order_.empty() && request.ids.size() < MAX_BATCH)
+    {
+        request.ids.push_back(std::move(this->order_.front()));
+        this->order_.pop_front();
+    }
+    return request;
 }
 
 void LookupQueue::catalogLoaded(qint64 now)
@@ -240,7 +250,11 @@ void LookupQueue::failed(const QStringList &batch, int status,
         {
             for (const auto &id : batch)
             {
-                this->pending_.remove(id);
+                auto pending = this->pending_.take(id);
+                if (pending.use_count() > 1)
+                {
+                    this->failedRows_.insert(id, new std::weak_ptr<Pending>(pending));
+                }
             }
             this->attempts_ = 0;
         }
@@ -250,6 +264,7 @@ void LookupQueue::failed(const QStringList &batch, int status,
 void LookupQueue::clearUsers()
 {
     this->cache_.clear();
+    this->failedRows_.clear();
     this->order_.clear();
     this->pending_.clear();
     this->attempts_ = 0;

@@ -42,13 +42,19 @@ struct Lookup {
     bool wake = false;
 };
 
+struct Request {
+    enum class Kind { Catalog, Users };
+    Kind kind;
+    QStringList ids;
+};
+
 class LookupQueue
 {
 public:
     Lookup lookup(const QString &id, qint64 now);
     qint64 waitMs(qint64 now) const;
     bool catalogDue(qint64 now) const;
-    QStringList start(qint64 now);
+    Request start(qint64 now);
     void catalogLoaded(qint64 now);
     std::shared_ptr<Pending> resolve(const QString &id,
                                      std::shared_ptr<const Emote> badge,
@@ -60,10 +66,12 @@ public:
 private:
     struct Cached {
         std::shared_ptr<const Emote> badge;
-        qint64 expires;
+        qint64 expires{};
     };
     QCache<QString, Cached> cache_{20000};
     QHash<QString, std::shared_ptr<Pending>> pending_;
+    // Reconnect a later request to rows that survived a failed batch.
+    QCache<QString, std::weak_ptr<Pending>> failedRows_{5000};
     std::deque<QString> order_;
     qint64 catalogAt_ = 0;
     qint64 batchAt_ = 0;

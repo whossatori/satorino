@@ -1164,13 +1164,16 @@ or 503 pauses both according to Retry-After and local backoff. The queue
 holds up to 5,000 distinct pending IDs. The in-memory cache holds up to
 20,000 results for ten minutes with a badge or five minutes without one.
 
-An unresolved row can display its badge when the batch completes.
+Only rows waiting for a newly resolved badge need to rebuild on lookup.
+After three failed attempts, up to 5,000 weak references allow a later
+message to reconnect earlier rows without keeping those rows alive.
 Message filters see only badges known when the message was built.
 The name in the tooltip comes from the catalogue. Chat uses the 18, 36
 and 72 px WebP files, the shared image budget and animation clock, and
 the same downsampling helper as Cyex Deck.
 
-Sync hot files include `src/messages/layouts/MessageLayoutElement.cpp`
+Sync hot files include `MessageLayout` and `MessageLayoutContainer`
+(row refresh), `src/messages/layouts/MessageLayoutElement.cpp`
 (shared sampling), `src/messages/MessageElement.hpp` (bit 54),
 `src/messages/MessageBuilder.cpp` (Twitch and picker preview),
 `src/widgets/helper/PinnedMessageBanner.cpp`, the General and Satorino

@@ -79,13 +79,13 @@ TEST(CyexTvBadges, CoalescesAndSplitsWithInFlightDeduplication)
     }
     EXPECT_GT(queue.waitMs(249), 0);
     EXPECT_EQ(queue.waitMs(250), 0);
-    auto batch = queue.start(250);
+    auto batch = queue.start(250).ids;
     ASSERT_EQ(batch.size(), 100);
     EXPECT_EQ(queue.lookup("1", 300).pending, first.pending);
     EXPECT_GT(queue.waitMs(749), 0);
     EXPECT_EQ(queue.waitMs(750), 0);
-    EXPECT_EQ(queue.start(750).size(), 100);
-    EXPECT_EQ(queue.start(1250).size(), 1);
+    EXPECT_EQ(queue.start(750).ids.size(), 100);
+    EXPECT_EQ(queue.start(1250).ids.size(), 1);
 }
 
 TEST(CyexTvBadges, ExpiresBothSuccessfulAndNegativeLookups)
@@ -94,7 +94,7 @@ TEST(CyexTvBadges, ExpiresBothSuccessfulAndNegativeLookups)
     queue.catalogLoaded(0);
     const auto one = queue.lookup("1", 0);
     queue.lookup("2", 0);
-    ASSERT_EQ(queue.start(250).size(), 2);
+    ASSERT_EQ(queue.start(250).ids.size(), 2);
     const auto badge = std::make_shared<Emote>();
     EXPECT_EQ(queue.resolve("1", badge, 500), one.pending);
     queue.resolve("2", {}, 500);
@@ -110,14 +110,14 @@ TEST(CyexTvBadges, RetryAfterPausesBothRoutesAndSurvivesDisable)
 {
     cyextv::LookupQueue queue;
     EXPECT_TRUE(queue.catalogDue(0));
-    EXPECT_TRUE(queue.start(0).empty());
+    EXPECT_TRUE(queue.start(0).kind == cyextv::Request::Kind::Catalog);
     queue.failed({}, 429, "60", 100);
     queue.lookup("1", 200);
     EXPECT_EQ(queue.waitMs(60000), 100);
-    ASSERT_TRUE(queue.start(60100).empty());
+    ASSERT_TRUE(queue.start(60100).kind == cyextv::Request::Kind::Catalog);
     queue.catalogLoaded(60101);
     EXPECT_EQ(queue.waitMs(60101), 499);
-    const auto batch = queue.start(60600);
+    const auto batch = queue.start(60600).ids;
     ASSERT_EQ(batch.size(), 1);
     queue.failed(batch, 429, "2000", 61000);
     EXPECT_GT(queue.waitMs(1900000), 0);
@@ -125,6 +125,29 @@ TEST(CyexTvBadges, RetryAfterPausesBothRoutesAndSurvivesDisable)
     EXPECT_GT(queue.waitMs(2060999), 0);
     EXPECT_EQ(queue.waitMs(2061000), 0);
     EXPECT_TRUE(queue.catalogDue(2061000));
+}
+
+TEST(CyexTvBadges, LaterLookupResolvesRowsAfterExhaustedRetries)
+{
+    cyextv::LookupQueue queue;
+    queue.catalogLoaded(0);
+    const auto first = queue.lookup("1", 0);
+    auto now = qint64{250};
+    for (int n = 0; n < 3; ++n)
+    {
+        const auto request = queue.start(now);
+        ASSERT_EQ(request.kind, cyextv::Request::Kind::Users);
+        ASSERT_EQ(request.ids.size(), 1);
+        queue.failed(request.ids, 503, "10", now);
+        now += 20000;
+    }
+    const auto next = queue.lookup("1", now);
+    EXPECT_TRUE(next.wake);
+    EXPECT_EQ(next.pending, first.pending);
+    ASSERT_EQ(queue.start(now + 250).ids.size(), 1);
+    const auto badge = std::make_shared<Emote>();
+    EXPECT_EQ(queue.resolve("1", badge, now + 500), first.pending);
+    EXPECT_EQ(queue.lookup("1", now + 600).badge, badge);
 }
 
 TEST(CyexTvBadges, CapsOutstandingIdsAndRetries)
@@ -139,7 +162,7 @@ TEST(CyexTvBadges, CapsOutstandingIdsAndRetries)
     auto now = qint64{250};
     for (int n = 0; n < 3; ++n)
     {
-        auto batch = queue.start(now);
+        auto batch = queue.start(now).ids;
         ASSERT_EQ(batch.size(), 100);
         EXPECT_EQ(batch.front(), "1");
         queue.failed(batch, 429, "invalid", now);
@@ -147,5 +170,5 @@ TEST(CyexTvBadges, CapsOutstandingIdsAndRetries)
         now += queue.waitMs(now);
     }
     EXPECT_TRUE(queue.lookup("5001", now).pending);
-    EXPECT_EQ(queue.start(now).front(), "101");
+    EXPECT_EQ(queue.start(now).ids.front(), "101");
 }

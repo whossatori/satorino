@@ -6,6 +6,7 @@
 #include "common/network/NetworkRequest.hpp"
 #include "common/network/NetworkResult.hpp"
 #include "messages/Image.hpp"
+#include "messages/layouts/MessageLayoutContainer.hpp"
 #include "messages/MessageElement.hpp"
 #include "singletons/Settings.hpp"
 #include "singletons/WindowManager.hpp"
@@ -44,10 +45,14 @@ public:
     void addToContainer(MessageLayoutContainer &container,
                         const MessageLayoutContext &ctx) override
     {
-        this->pending_->displayed = true;
         if (this->pending_->resolved)
         {
             this->pending_->resolved->addToContainer(container, ctx);
+        }
+        else
+        {
+            this->pending_->displayed = true;
+            container.pendingBadge = this->pending_;
         }
     }
 
@@ -79,7 +84,8 @@ void CyexTvBadges::initialize()
     connect(&this->layoutTimer_, &QTimer::timeout, this, [] {
         if (!isAppAboutToQuit() && getSettings()->showBadgesCyexTv)
         {
-            getApp()->getWindows()->forceLayoutChannelViews();
+            // Only rows with newly resolved badges need to rebuild.
+            getApp()->getWindows()->layoutChannelViews();
         }
     });
 
@@ -133,7 +139,7 @@ void CyexTvBadges::pump()
     {
         return;
     }
-    QStringList batch;
+    cyextv::Request work{};
     {
         std::lock_guard lock(this->mutex_);
         const auto now = nowMs();
@@ -144,18 +150,18 @@ void CyexTvBadges::pump()
                 std::min<qint64>(wait, std::numeric_limits<int>::max())));
             return;
         }
-        batch = this->queue_.start(now);
+        work = this->queue_.start(now);
     }
 
     this->inFlight_ = true;
     this->discard_ = false;
     QUrl url(QStringLiteral("https://api.cyex.tv/v1/cosmetics"));
-    if (!batch.empty())
+    if (work.kind == cyextv::Request::Kind::Users)
     {
         url.setPath(QStringLiteral("/v1/cosmetics/users"));
         QUrlQuery query;
         query.addQueryItem(QStringLiteral("platform"), QStringLiteral("twitch"));
-        query.addQueryItem(QStringLiteral("ids"), batch.join(u','));
+        query.addQueryItem(QStringLiteral("ids"), work.ids.join(u','));
         url.setQuery(query);
     }
     auto request = NetworkRequest(url)
@@ -168,22 +174,24 @@ void CyexTvBadges::pump()
                        .followRedirects(false)
                        .timeout(10000)
                        .caller(this);
-    if (batch.empty() && !this->etag_.isEmpty())
+    if (work.kind == cyextv::Request::Kind::Catalog && !this->etag_.isEmpty())
     {
         request = std::move(request).header("If-None-Match", this->etag_);
     }
-    const auto handle = [this, batch](const NetworkResult &result) {
-        this->handleResponse(result, batch);
+    const auto handle = [this, work](const NetworkResult &result) {
+        this->handleResponse(result, work);
     };
     std::move(request).onSuccess(handle).onError(handle).execute();
 }
 
 void CyexTvBadges::handleResponse(const NetworkResult &result,
-                                  const QStringList &batch)
+                                  const cyextv::Request &request)
 {
+    const bool catalogRequest = request.kind == cyextv::Request::Kind::Catalog;
+    const auto &batch = request.ids;
     const auto status = result.status().value_or(0);
     const bool ok = status == 200 && result.error() == QNetworkReply::NoError;
-    if (ok && batch.empty())
+    if (ok && catalogRequest)
     {
         // Keep the shared request slot until the catalogue has been parsed.
         using Watcher = QFutureWatcher<std::optional<cyextv::Catalog>>;
@@ -213,7 +221,7 @@ void CyexTvBadges::handleResponse(const NetworkResult &result,
     }
 
     this->inFlight_ = false;
-    if (batch.empty() && status == 304 && !this->etag_.isEmpty())
+    if (catalogRequest && status == 304 && !this->etag_.isEmpty())
     {
         std::lock_guard lock(this->mutex_);
         this->queue_.catalogLoaded(nowMs());

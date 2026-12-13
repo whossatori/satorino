@@ -113,6 +113,7 @@ private:
     // satorino: declared before container so the prefix outlives its layout elements.
     std::unique_ptr<MessageElement> localFlagMark_;
     std::unique_ptr<MessageLayoutContainer> container_;
+    std::shared_ptr<const cyextv::Pending> pendingBadge_;
     std::optional<QColor> localFlagBackground_;
     std::optional<QColor>
         nativeFlagBackground_;  // satorino: higher than ordinary/local highlights

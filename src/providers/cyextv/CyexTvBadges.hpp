@@ -23,7 +23,8 @@ public:
 
 private:
     void pump();
-    void handleResponse(const NetworkResult &result, const QStringList &batch);
+    void handleResponse(const NetworkResult &result,
+                        const cyextv::Request &request);
     EmotePtr emote(const QString &badgeId);
 
     // Message builders can run outside the GUI thread. Only the queue and

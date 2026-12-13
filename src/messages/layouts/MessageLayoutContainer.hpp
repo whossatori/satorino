@@ -24,6 +24,10 @@ class QPainter;
 
 namespace chatterino {
 
+namespace cyextv {
+struct Pending;
+}
+
 enum class TextDirection : uint8_t {
     Neutral,
     RTL,
@@ -36,6 +40,9 @@ struct MessagePaintContext;
 
 struct MessageLayoutContainer {
     MessageLayoutContainer() = default;
+
+    // satorino: handed off to the row even for measurement-only layouts.
+    std::shared_ptr<const cyextv::Pending> pendingBadge;
 
     void beginLayout(qreal width, float scale, float imageScale,
                      float emoteScale, float badgeScale, bool centerBadges,
