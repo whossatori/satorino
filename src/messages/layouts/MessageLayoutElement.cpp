@@ -63,6 +63,26 @@ void alignRectBottomCenter(QRectF &rect, const QRectF &reference)
     rect.moveCenter(newCenter);
 }
 
+// satorino: at 128 -> 18 px the first sample normally lands over three
+// source pixels in, missing the transparent edge. Map the first and last
+// device pixel centres to the first and last source pixel centres instead.
+QRectF alignCyexSamples(const QRectF &target, const QPixmap &pixmap,
+                        qreal dpr)
+{
+    const auto inset = [dpr](qreal extent, int sourcePixels) {
+        const auto pixels = std::round(extent * dpr);
+        if (pixels <= 1 || pixels >= sourcePixels)
+        {
+            return 0.0;
+        }
+        const auto step = (pixels - 1) / (sourcePixels - 1);
+        return (1 - step) / (2 * dpr);
+    };
+    const auto dx = inset(target.width(), pixmap.width());
+    const auto dy = inset(target.height(), pixmap.height());
+    return target.adjusted(dx, dy, -dx, -dy);
+}
+
 void drawPixmapWithOptionalSmoothing(
     QPainter &painter, const QRectF &target, const QPixmap &pixmap,
     chatterino::FlagsEnum<chatterino::MessageElementFlag> flags)
@@ -80,8 +100,25 @@ void drawPixmapWithOptionalSmoothing(
         painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
     }
 
-    painter.drawPixmap(snapRectToDevicePixels(target, painter), pixmap,
-                       QRectF());
+    auto rect = snapRectToDevicePixels(target, painter);
+    bool restoreAntialiasing = false;
+    if (flags.has(chatterino::MessageElementFlag::BadgeCyex))
+    {
+        const auto dpr = painter.device()->devicePixelRatioF();
+        const auto aligned = alignCyexSamples(rect, pixmap, dpr);
+        // Keep whole device pixels at the edges of the adjusted sampling grid.
+        if (aligned != rect && painter.testRenderHint(QPainter::Antialiasing))
+        {
+            painter.setRenderHint(QPainter::Antialiasing, false);
+            restoreAntialiasing = true;
+        }
+        rect = aligned;
+    }
+    painter.drawPixmap(rect, pixmap, QRectF());
+    if (restoreAntialiasing)
+    {
+        painter.setRenderHint(QPainter::Antialiasing, true);
+    }
 
     if (smooth && !wasSmooth)
     {
