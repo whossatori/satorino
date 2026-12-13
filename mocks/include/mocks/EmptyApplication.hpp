@@ -242,6 +242,11 @@ public:
         return nullptr;
     }
 
+    CyexTvBadges *getCyexTvBadges() override
+    {
+        return nullptr;
+    }
+
     SatorinoBadges *getSatorinoBadges() override
     {
         return nullptr;

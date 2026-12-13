@@ -91,6 +91,7 @@ void drawPixmapWithOptionalSmoothing(
         flags.hasAny(chatterino::MessageElementFlag::BadgeMoltorino,
                      chatterino::MessageElementFlag::BadgeJilChat,
                      chatterino::MessageElementFlag::BadgeCyex,
+                     chatterino::MessageElementFlag::BadgeCyexTv,
                      chatterino::MessageElementFlag::TwitchGif);
     const bool wasSmooth =
         painter.testRenderHint(QPainter::SmoothPixmapTransform);
@@ -102,7 +103,8 @@ void drawPixmapWithOptionalSmoothing(
 
     auto rect = snapRectToDevicePixels(target, painter);
     bool restoreAntialiasing = false;
-    if (flags.has(chatterino::MessageElementFlag::BadgeCyex))
+    if (flags.hasAny(chatterino::MessageElementFlag::BadgeCyex,
+                     chatterino::MessageElementFlag::BadgeCyexTv))
     {
         const auto dpr = painter.device()->devicePixelRatioF();
         const auto aligned = alignCyexSamples(rect, pixmap, dpr);

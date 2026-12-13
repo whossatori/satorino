@@ -1227,6 +1227,10 @@ set(SOURCE_FILES
         util/EmotePopupGroups.hpp
         providers/cyex/CyexBadges.cpp
         providers/cyex/CyexBadges.hpp
+        providers/cyextv/CyexTvBadges.cpp
+        providers/cyextv/CyexTvBadges.hpp
+        providers/cyextv/CyexTvLookup.cpp
+        providers/cyextv/CyexTvLookup.hpp
         singletons/SatorinoStartupUpdate.cpp
         singletons/SatorinoStartupUpdate.hpp
         providers/satorino/SatorinoBadges.cpp

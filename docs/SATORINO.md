@@ -1147,6 +1147,37 @@ custom badges use the user's own versioned 1x/2x/4x images. New messages
 use the latest successful snapshot. The Windows app build and in-app badge
 checks are **NOT RUN**.
 
+## cyex.tv Twitch badges
+
+**Satorino → Appearance → Show cyex.tv badges** and **General → Visible
+badges → cyex.tv** control the same setting, `/satorino/badges/cyextv`.
+It starts enabled, like Cyex Deck. Turning it off stops new lookups and
+clears the pending queue and chatter cache. Cyex Deck and Satorino retain
+their own switches. This provider displays badges only.
+
+When enabled, Satorino sends Twitch user IDs to api.cyex.tv for badge
+lookup. The API requests use private logging, no credentials and no disk
+cache. The public catalogue is revalidated every 30 minutes with its ETag.
+The client collects new chatters for 250 ms, requests up to 100 at a time
+and spaces request starts by at least 500 ms across both endpoints. A 429
+or 503 pauses both according to Retry-After and local backoff. The queue
+holds up to 5,000 distinct pending IDs. The in-memory cache holds up to
+20,000 results for ten minutes with a badge or five minutes without one.
+
+An unresolved row can display its badge when the batch completes.
+Message filters see only badges known when the message was built.
+The name in the tooltip comes from the catalogue. Chat uses the 18, 36
+and 72 px WebP files, the shared image budget and animation clock, and
+the same downsampling helper as Cyex Deck.
+
+Sync hot files include `src/messages/layouts/MessageLayoutElement.cpp`
+(shared sampling), `src/messages/MessageElement.hpp` (bit 54),
+`src/messages/MessageBuilder.cpp` (Twitch and picker preview),
+`src/widgets/helper/PinnedMessageBanner.cpp`, the General and Satorino
+settings pages, WindowManager, Application and its EmptyApplication mock.
+Keep the independent provider under `src/providers/cyextv/` registered
+in CMake alongside the existing Cyex Deck code.
+
 ## Stage G batch 24
 
 Satorino's public badge feed supplies one active badge per Twitch ID.

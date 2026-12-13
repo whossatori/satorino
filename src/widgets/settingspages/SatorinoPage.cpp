@@ -72,6 +72,10 @@ void SatorinoPage::initLayout(GeneralPageView &layout)
                      "wheel.")
         ->addTo(layout);
     layout.addTitle("Appearance");
+    SettingWidget::checkbox("Show cyex.tv badges", getSettings()->showBadgesCyexTv)
+        ->setTooltip("Sends Twitch user IDs to cyex.tv in batches to look up "
+                     "badges. Separate from Cyex Deck.")
+        ->addTo(layout);
     SettingWidget::checkbox("Animated title paint",
                             getSettings()->satorinoAnimatedTitlePaint)
         ->setTooltip("Fill the main window title with the animated satorino "

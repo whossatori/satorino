@@ -534,6 +534,7 @@ public:
                                           true};
     BoolSetting showBadgesMoltorino = {"/appearance/badges/moltorino", true};
     BoolSetting showBadgesCyex = {"/appearance/badges/cyex", true};  // satorino
+    BoolSetting showBadgesCyexTv = {"/satorino/badges/cyextv", true};
     BoolSetting showBadgesSatorino = {"/appearance/badges/satorino", true};
     BoolSetting showBadgesFolhinha = {"/appearance/badges/folhinha", true};
     BoolSetting showBadgesFfzAp = {"/appearance/badges/ffzap", true};
