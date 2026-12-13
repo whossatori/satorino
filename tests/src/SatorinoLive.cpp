@@ -264,3 +264,50 @@ TEST(SatorinoLive, PrivateLogUrlAndRetryMetadata)
     const NetworkResult result(QNetworkReply::NoError, 204, {}, {}, "2");
     EXPECT_EQ(result.retryAfter(), "2");
 }
+
+TEST(SatorinoLive, OpenSplitsAreAdditiveAndShareABaseline)
+{
+    OpenChannels channels;
+    QObject first;
+    QObject second;
+    EXPECT_EQ(channels.update(&first, {"Synthetic_A", "synthetic_b"}).size(), 2);
+    EXPECT_TRUE(channels.update(&second, {"synthetic_a"}).empty());
+    const QStringList manual{"synthetic_c", "synthetic_b"};
+    EXPECT_EQ(channels.selected(manual, false), manual);
+    EXPECT_EQ(channels.selected(manual, true).size(), 3);
+    channels.update(&first, {});
+    EXPECT_TRUE(channels.selected(manual, true).contains("synthetic_a"));
+    channels.update(&second, {});
+    EXPECT_EQ(channels.selected(manual, true), manual);
+}
+
+TEST(SatorinoLive, OpeningAndReopeningLiveSplitsIsSilent)
+{
+    GoLiveTracker tracker;
+    OpenChannels channels;
+    QObject split;
+    const QString name = "synthetic_split";
+    EXPECT_FALSE(tracker.observe(name, false, {}, 0));
+    for (const auto &opened : channels.update(&split, {name}))
+    {
+        tracker.resetBaseline(opened);
+    }
+    EXPECT_FALSE(tracker.observe(name, true, "first", 1));
+    EXPECT_FALSE(tracker.observe(name, false, {}, 2));
+    EXPECT_TRUE(tracker.observe(name, true, "second", 3));
+    channels.update(&split, {});
+    tracker.retain(channels.selected({}, true));
+    channels.update(&split, {name});
+    EXPECT_FALSE(tracker.observe(name, true, "third", 4));
+}
+
+TEST(SatorinoLive, OpenOnlyDeliveryDoesNotChangeTheSavedSelection)
+{
+    QObject split;
+    OpenChannels channels;
+    channels.update(&split, {"synthetic_open"});
+    EXPECT_TRUE(channels.selected({}, false).empty());
+    EXPECT_TRUE(channels.selected({}, true).contains("synthetic_open"));
+    channels.update(&split, {});
+    EXPECT_TRUE(channels.selected({}, true).empty());
+}

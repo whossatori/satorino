@@ -901,6 +901,11 @@ void Split::showEvent(QShowEvent *event)
 
 Split::~Split()
 {
+    // satorino: closing a whole tab or window can bypass releaseSplit().
+    if (auto *app = tryGetApp(); app && !isAppAboutToQuit())
+    {
+        app->getNotifications()->setSatorinoSplit(this, {});
+    }
     this->usermodeChangedConnection_.disconnect();
     this->roomModeChangedConnection_.disconnect();
     this->channelIDChangedConnection_.disconnect();

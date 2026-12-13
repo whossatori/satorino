@@ -39,6 +39,8 @@ public:
     void observeSatorinoLive(const QString &login,
                              const std::optional<HelixStream> &stream);
     void syncSatorinoWatchList();
+    // satorino: a split can contain several Twitch channels.
+    void setSatorinoSplit(const QObject *split, const QStringList &logins);
     void testSatorinoWebhook(std::function<void(QString)> result);
 
     bool isChannelNotified(const QString &channelName, Platform p) const;

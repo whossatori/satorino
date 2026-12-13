@@ -1478,6 +1478,8 @@ public:
         "/satorino/live/gamesV2", {}};
     // satorino: same per-game colour, live repaint only.
     BoolSetting satorinoLiveGameStar = {"/satorino/live/gameStar", true};
+    // satorino: include attached Twitch splits without changing the saved list.
+    BoolSetting satorinoLiveAllOpen = {"/satorino/live/allOpen", false};
     BoolSetting satorinoLiveDesktop = {"/satorino/live/desktop", false};
     BoolSetting satorinoLiveDiscordEnabled = {"/satorino/live/discordEnabled",
                                               false};

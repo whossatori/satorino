@@ -7,6 +7,7 @@
 #include "Application.hpp"
 #include "common/QLogging.hpp"
 #include "controllers/notifications/NotificationModel.hpp"
+#include "controllers/notifications/SatorinoLiveNotifications.hpp"  // satorino: delivery only
 #include "controllers/sound/ISoundController.hpp"
 #include "messages/Message.hpp"
 #include "messages/MessageBuilder.hpp"
@@ -131,15 +132,21 @@ void NotificationController::notifyTwitchChannelLive(
         streamIt->second = payload.streamId;
     }
 
+    // satorino: use the effective selection only for delivery. Editing and
+    // polling the saved list must never implicitly include open channels.
+    const bool selected =
+        this->isChannelNotified(payload.channelName, Platform::Twitch) ||
+        (this->satorinoLive_ && this->satorinoLive_->isWatched(payload.channelName));
     bool showNotification =
-        !(getSettings()->suppressInitialLiveNotification &&
-          payload.isInitialUpdate) &&
+        // satorino: a watched channel's first poll is always a baseline,
+        // including the stock toast, sound and flash fallback.
+        !(payload.isInitialUpdate &&
+          (getSettings()->suppressInitialLiveNotification || selected)) &&
         !(getApp()->getStreamerMode()->isEnabled() &&
           getSettings()->streamerModeSuppressLiveNotifications);
     bool playedSound = false;
 
-    if (showNotification &&
-        this->isChannelNotified(payload.channelName, Platform::Twitch))
+    if (showNotification && selected)
     {
         // satorino: the transition consumer owns toasts when explicitly enabled.
         if (Toasts::isEnabled() && !getSettings()->satorinoLiveDesktop)

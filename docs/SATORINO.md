@@ -1503,3 +1503,18 @@ Sync hot files include Split and SplitHeader, TwitchChannel, TwitchAccount,
 TwitchBadges, the BTTV, FFZ and 7TV loaders, Homies, Folhinha, Moltorino and
 Satorino badge refreshes. Preserve the SatorinoReload tickets through retries,
 pagination and feed fallback. Automatic updates do not open a reload scope.
+
+## Open-channel live notifications
+
+Settings → Satorino → Live notifications → Notify for all open channels
+(/satorino/live/allOpen, off by default) adds open Twitch splits to the
+manual list. It never writes the extra channels into Selected Channels.
+The first successful observation establishes a silent baseline. Duplicate
+views count once, and closing the last view removes an open-only watcher.
+A manual selection keeps working after the last split closes.
+
+Sync hot files include SplitContainer and Split (membership), both
+NotificationController sources, SatorinoLiveNotifications, SatorinoLive
+and SatorinoLivePage. Keep membership separate from the actual Twitch
+poll lists. Initial alerts for watched channels are suppressed in the
+stock desktop fallback too. The live feed itself is still populated.

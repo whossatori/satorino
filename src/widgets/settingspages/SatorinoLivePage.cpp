@@ -50,6 +50,13 @@ void SatorinoPage::addLiveStatus(GeneralPageView &layout)
         ->addTo(layout);
 
     layout.addSubtitle("Live notifications");
+    // satorino: the manual list always remains active.
+    SettingWidget::checkbox("Notify for all open channels",
+                            getSettings()->satorinoLiveAllOpen)
+        ->setTooltip("Include Twitch channels in every open tab and window, "
+                     "in addition to the selected channels below. The first "
+                     "status is silent.")
+        ->addTo(layout);
     layout.addDescription("Shared with Notifications -> Selected Channels.");
     auto *watch = new EditableModelView(
         getApp()->getNotifications()->createModel(nullptr, Platform::Twitch));

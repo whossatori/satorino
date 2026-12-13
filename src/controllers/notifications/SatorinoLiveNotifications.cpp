@@ -24,23 +24,41 @@ namespace chatterino::satorino {
 LiveNotifications::LiveNotifications()
 {
     this->clock_.start();
+    getSettings()->satorinoLiveAllOpen.connect(
+        [this](auto, auto) { this->updateSelection(); }, this->connections_);
     this->timer_.setSingleShot(true);
     QObject::connect(&this->timer_, &QTimer::timeout, this, [this] {
         this->pump();
     });
 }
 
+bool LiveNotifications::isWatched(const QString &login) const
+{
+    return this->watched_.contains(normalizedLogin(login));
+}
+
 void LiveNotifications::setWatched(const QStringList &logins)
 {
-    this->watched_.clear();
-    for (const auto &name : logins)
+    if (this->manual_ != logins)
     {
-        const auto login = normalizedLogin(name);
-        if (!login.isEmpty() && !this->watched_.contains(login))
-        {
-            this->watched_.push_back(login);
-        }
+        this->manual_ = logins;
+        this->updateSelection();
     }
+}
+
+void LiveNotifications::setSplit(const QObject *split, const QStringList &logins)
+{
+    for (const auto &name : this->open_.update(split, logins))
+    {
+        this->tracker_.resetBaseline(name);
+    }
+    this->updateSelection();
+}
+
+void LiveNotifications::updateSelection()
+{
+    this->watched_ = this->open_.selected(
+        this->manual_, getSettings()->satorinoLiveAllOpen.getValue());
     this->tracker_.retain(this->watched_);
 }
 

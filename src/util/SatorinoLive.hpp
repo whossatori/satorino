@@ -6,6 +6,7 @@
 
 #include <QByteArray>  // satorino: public retry metadata type
 #include <QDateTime>
+#include <QHash>
 #include <QJsonObject>
 #include <QStringList>
 
@@ -32,6 +33,17 @@ std::optional<int> webhookRetryDelay(int status, int retries,
                                      const QByteArray &retryAfter,
                                      const QDateTime &now);
 
+// Split membership only. No channel ownership, subscriptions or stream data.
+class OpenChannels
+{
+public:
+    QStringList update(const QObject *split, const QStringList &logins);
+    QStringList selected(const QStringList &manual, bool allOpen) const;
+
+private:
+    QHash<const QObject *, QStringList> splits_;
+};
+
 class GoLiveTracker
 {
 public:
@@ -40,6 +52,7 @@ public:
     bool observe(const QString &login, bool live, const QString &streamId,
                  qint64 nowMs);
     void retain(const QStringList &logins);
+    void resetBaseline(const QString &login);
 
 private:
     struct State {
@@ -48,6 +61,7 @@ private:
         std::optional<qint64> sentAt;
         qint64 observedAt = 0;
     };
+    size_t capacity_ = MAX_STREAMERS;
     std::map<QString, State> states_;
 };
 

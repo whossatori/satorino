@@ -173,6 +173,61 @@ std::optional<int> webhookRetryDelay(int status, int retries,
     return std::max(1000, int(std::ceil(seconds * 1000)));
 }
 
+QStringList OpenChannels::update(const QObject *split, const QStringList &logins)
+{
+    const auto before = this->selected({}, true);
+    QStringList opened;
+    for (const auto &login : logins)
+    {
+        const auto name = normalizedLogin(login);
+        if (!name.isEmpty() && !opened.contains(name))
+        {
+            opened.append(name);
+        }
+    }
+    if (opened.isEmpty())
+    {
+        this->splits_.remove(split);
+    }
+    else
+    {
+        this->splits_.insert(split, opened);
+    }
+    // A second view of an already open channel shares the first baseline.
+    for (const auto &name : before)
+    {
+        opened.removeAll(name);
+    }
+    return opened;
+}
+
+QStringList OpenChannels::selected(const QStringList &manual, bool allOpen) const
+{
+    QStringList selected;
+    for (const auto &login : manual)
+    {
+        const auto name = normalizedLogin(login);
+        if (!name.isEmpty())
+        {
+            selected.append(name);
+        }
+    }
+    if (allOpen)
+    {
+        for (const auto &split : this->splits_)
+        {
+            selected.append(split);
+        }
+    }
+    selected.removeDuplicates();
+    return selected;
+}
+
+void GoLiveTracker::resetBaseline(const QString &login)
+{
+    this->states_.erase(normalizedLogin(login));
+}
+
 bool GoLiveTracker::observe(const QString &login, bool live,
                             const QString &streamId, qint64 nowMs)
 {
@@ -184,7 +239,7 @@ bool GoLiveTracker::observe(const QString &login, bool live,
     auto it = this->states_.find(name);
     if (it == this->states_.end())
     {
-        if (this->states_.size() >= MAX_STREAMERS)
+        if (this->states_.size() >= this->capacity_)
         {
             const auto oldest = std::min_element(
                 this->states_.begin(), this->states_.end(),
@@ -220,6 +275,8 @@ void GoLiveTracker::retain(const QStringList &logins)
     {
         keep.insert(normalizedLogin(name));
     }
+    // A large explicit selection must not evict another selected baseline.
+    this->capacity_ = std::max<size_t>(MAX_STREAMERS, keep.size());
     std::erase_if(this->states_, [&](const auto &entry) {
         return !keep.contains(entry.first);
     });
