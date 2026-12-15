@@ -12,6 +12,7 @@
 #include "widgets/settingspages/GeneralPageView.hpp"
 #include "widgets/settingspages/SettingWidget.hpp"
 
+#include <QComboBox>
 #include <QFrame>
 #include <QShowEvent>
 #include <QHideEvent>
@@ -106,11 +107,25 @@ void SatorinoPage::initLayout(GeneralPageView &layout)
         column->setContentsMargins(0, 0, 0, 0);
         auto *row = new QHBoxLayout;
         auto *label = new QLabel("7TV CDN URL", group);
+        auto *provider = new QComboBox(group);
+        provider->setAccessibleName("7TV image provider");
+        provider->setFocusPolicy(Qt::StrongFocus);
+        provider->addItem("7TV (default)", QStringLiteral(""));
+        provider->addItem("wsrv.nl",
+                          QStringLiteral("https://wsrv.nl/?n=-1&url={url}"));
+        provider->addItem("cdn.lilb.dev",
+                          QStringLiteral("https://cdn.lilb.dev"));
+        const int custom = provider->count();
+        provider->addItem("Custom");
+
         auto *edit = new QLineEdit(group);
+        edit->setPlaceholderText("cdn.7tv.app (default)");
+        edit->setClearButtonEnabled(true);
         label->setBuddy(edit);
         auto *reset = new QPushButton("Reset", group);
         reset->setAutoDefault(false);
         row->addWidget(label);
+        row->addWidget(provider);
         row->addWidget(edit, 1);
         row->addWidget(reset);
         column->addLayout(row);
@@ -133,36 +148,58 @@ void SatorinoPage::initLayout(GeneralPageView &layout)
             column->addWidget(note);
         }
 
-        setting.connect(
-            [edit, error](const QString &value) {
-                edit->setText(value);
-                error->setVisible(!seventv::parseCdnConfig(value));
-            },
-            this->managedConnections_);
+        // The URL is the only persisted value. Existing profiles select their
+        // matching preset automatically, including when settings are restored.
+        const auto display = [provider, custom, edit,
+                              error](const QString &value) {
+            const int index = provider->findData(value);
+            provider->setCurrentIndex(index < 0 ? custom : index);
+            edit->setText(value);
+            error->setVisible(!seventv::parseCdnConfig(value));
+        };
+        setting.connect(display, this->managedConnections_);
 
-        QObject::connect(edit, &QLineEdit::editingFinished, group,
-                         [edit, error, &setting] {
-                             const auto value = edit->text();
-                             if (!seventv::parseCdnConfig(value))
+        const auto save = [&setting, display, error](const QString &value) {
+            if (!seventv::parseCdnConfig(value))
+            {
+                error->show();
+                return;
+            }
+            // Freeze the old value even if no images have loaded yet.
+            seventv::activeCdnConfig();
+            const auto trimmed = value.trimmed();
+            if (setting.getValue() == trimmed)
+            {
+                display(trimmed);
+                return;
+            }
+            setting.setValue(trimmed);
+        };
+        QObject::connect(provider, &QComboBox::activated, group,
+                         [provider, custom, edit, save](int index) {
+                             if (index == custom)
                              {
-                                 error->show();
+                                 edit->setFocus();
+                                 edit->selectAll();
                                  return;
                              }
-                             error->hide();
-                             // Freeze the old value even if no images have loaded yet.
-                             seventv::activeCdnConfig();
-                             edit->setText(value.trimmed());
-                             setting.setValue(edit->text());
+                             save(provider->itemData(index).toString());
                          });
-        QObject::connect(reset, &QPushButton::clicked, group,
-                         [edit, error, &setting] {
-                             seventv::activeCdnConfig();
-                             edit->clear();
+        QObject::connect(edit, &QLineEdit::textEdited, group,
+                         [provider, custom, error] {
+                             provider->setCurrentIndex(custom);
                              error->hide();
-                             setting.setValue(QString{});
                          });
-        layout.addWidget(group, {"7TV CDN URL", "proxy", "mirror", "images",
-                                 "emotes", "wsrv", "cache"});
+        QObject::connect(edit, &QLineEdit::editingFinished, group,
+                         [edit, save] {
+                             save(edit->text());
+                         });
+        QObject::connect(reset, &QPushButton::clicked, group, [save] {
+            save(QString{});
+        });
+        layout.addWidget(group,
+                         {"7TV CDN URL", "proxy", "mirror", "images", "emotes",
+                          "wsrv", "cdn.lilb.dev", "custom", "cache"});
     }
 
     layout.addTitle("Chat");

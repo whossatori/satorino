@@ -1539,3 +1539,42 @@ All events and the test use one 16-item asynchronous queue, at least
 the whole queue even after a drop. Sync hot files include SatorinoLive,
 SatorinoLiveNotifications, SatorinoLivePage, Settings and SettingsTransfer.
 Preserve sensitive requests, restricted mentions and backup exclusions.
+
+## 7TV image CDN
+
+Settings → Satorino → 7TV images offers four choices. The URL field beside
+the dropdown is editable. Selecting Custom selects the text for replacement.
+Only the URL is stored in `/satorino/seventv/cdnUrl`. Existing saved values
+select the matching preset or Custom. Reset clears the URL. Restart to apply.
+
+| Choice | Stored URL |
+| --- | --- |
+| 7TV (default) | Empty, preserving the host supplied by 7TV |
+| wsrv.nl | `https://wsrv.nl/?n=-1&url={url}` |
+| cdn.lilb.dev | `https://cdn.lilb.dev` |
+| Custom | An HTTPS mirror with an optional path prefix, or an HTTPS template with one `{url}` in the path or query |
+
+A mirror keeps the original path and query. A template receives the full
+percent-encoded source URL. The chosen server can see the user's IP and
+image requests. There is no automatic retry through the original CDN.
+
+`src/util/SeventvCdn.cpp` matches only HTTPS downloads from `cdn.7tv.app`
+on the default port. Keep canonical URLs for image identity, copy/open,
+plugins and external menus. The image loader, pixmap helper and 7TV avatar
+downloader use the effective URL for downloads and local disk caching.
+Server-side retention is independent of the client's cache.
+
+### Troubleshooting and regression checks
+
+- wsrv.nl rejected animations over 400 frames with `n=-1` during testing.
+  A global `n=400` flattened a shorter animation. Use the default or a
+  byte-preserving mirror if full animations are required.
+- A channel emote timeout involves the 7TV metadata API. The API and event
+  websocket bypass this setting. Startup timeouts with many open splits
+  remain under investigation. Manual refresh keeps the live set until a
+  successful response and retries failed channel images on demand.
+- Intermittent badge and URL paint failures remain unconfirmed. Check both
+  with a cold cache and after restart. The manual channel retry covers emotes.
+- After a sync, test both presets, a custom mirror, invalid input, Reset,
+  restart, canonical links and combined reload messages. Verify that an
+  existing custom URL survives opening and closing settings unchanged.
