@@ -19,4 +19,7 @@ struct CdnConfig {
 std::optional<CdnConfig> parseCdnConfig(const QString &value);
 QString resolveCdnUrl(const CdnConfig &config, const QString &source);
 
+// Snapshot before the first download or settings edit, whichever comes first.
+const CdnConfig &activeCdnConfig();
+
 }  // namespace chatterino::seventv

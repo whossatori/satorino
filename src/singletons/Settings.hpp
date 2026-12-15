@@ -1489,6 +1489,7 @@ public:
     // satorino: independent of 7TV/account settings; applied live by the label.
     BoolSetting satorinoAnimatedTitlePaint = {"/satorino/title/animatedPaint",
                                               true};
+    QStringSetting satorinoSevenTVCDNUrl = {"/satorino/seventv/cdnUrl", ""};
     BoolSetting satorinoSplitSubEmotesByTier = {
         "/satorino/emotePopup/splitSubEmotesByTier", true};
     EnumStringSetting<satorino::TwitchPopupFormatLayout> satorinoSubEmoteFormatLayout = {

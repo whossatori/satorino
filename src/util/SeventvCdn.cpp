@@ -4,6 +4,9 @@
 
 #include "util/SeventvCdn.hpp"
 
+#include "common/QLogging.hpp"
+#include "singletons/Settings.hpp"
+
 #include <QStringView>
 #include <QUrl>
 
@@ -89,6 +92,22 @@ QString resolveCdnUrl(const CdnConfig &config, const QString &source)
         ++offset;
     }
     return config.prefix + source.mid(offset);
+}
+
+const CdnConfig &activeCdnConfig()
+{
+    static const auto config = [] {
+        auto parsed =
+            parseCdnConfig(getSettings()->satorinoSevenTVCDNUrl.getValue());
+        if (!parsed)
+        {
+            qCWarning(chatterinoSeventv)
+                << "Invalid 7TV CDN setting, using the default CDN.";
+            return CdnConfig{};
+        }
+        return *parsed;
+    }();
+    return config;
 }
 
 }  // namespace chatterino::seventv
