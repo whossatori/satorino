@@ -7,6 +7,7 @@
 #include "Application.hpp"
 #include "common/QLogging.hpp"
 #include "controllers/notifications/NotificationModel.hpp"
+#include "controllers/notifications/SatorinoLiveNotifications.hpp"  // satorino: delivery only
 #include "controllers/sound/ISoundController.hpp"
 #include "messages/Message.hpp"
 #include "messages/MessageBuilder.hpp"
@@ -131,15 +132,21 @@ void NotificationController::notifyTwitchChannelLive(
         streamIt->second = payload.streamId;
     }
 
+    // satorino: use the effective selection only for delivery. Editing and
+    // polling the saved list must never implicitly include open channels.
+    const bool selected =
+        this->isChannelNotified(payload.channelName, Platform::Twitch) ||
+        (this->satorinoLive_ && this->satorinoLive_->isWatched(payload.channelName));
     bool showNotification =
-        !(getSettings()->suppressInitialLiveNotification &&
-          payload.isInitialUpdate) &&
+        // satorino: a watched channel's first poll is always a baseline,
+        // including the stock toast, sound and flash fallback.
+        !(payload.isInitialUpdate &&
+          (getSettings()->suppressInitialLiveNotification || selected)) &&
         !(getApp()->getStreamerMode()->isEnabled() &&
           getSettings()->streamerModeSuppressLiveNotifications);
     bool playedSound = false;
 
-    if (showNotification &&
-        this->isChannelNotified(payload.channelName, Platform::Twitch))
+    if (showNotification && selected)
     {
         // satorino: the transition consumer owns toasts when explicitly enabled.
         if (Toasts::isEnabled() && !getSettings()->satorinoLiveDesktop)
@@ -246,9 +253,9 @@ void NotificationController::fetchFakeChannels()
                     }
                 }
             },
-            [batch]() {
-                qCWarning(chatterinoNotification)
-                    << "Failed to fetch live status for " << batch;
+            []() {
+                // satorino: keep the watched list out of diagnostics.
+                qCWarning(chatterinoNotification) << "Live status request failed";
             },
             []() {
 
@@ -261,9 +268,6 @@ void NotificationController::updateFakeChannel(
     // satorino: observe every login-based poll, including offline baselines.
     this->observeSatorinoLive(channelName, stream);
     bool live = stream.has_value();
-    qCDebug(chatterinoNotification).nospace().noquote()
-        << "[FakeTwitchChannel " << channelName
-        << "] New live status: " << stream.has_value();
 
     auto channelIt = this->fakeChannels_.find(channelName);
     bool isInitialUpdate = false;

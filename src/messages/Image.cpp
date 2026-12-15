@@ -18,6 +18,7 @@
 #include "util/Helpers.hpp"
 #include "util/MemoryReclaimer.hpp"
 #include "util/PostToThread.hpp"
+#include "util/SeventvCdn.hpp"
 
 #include <boost/functional/hash.hpp>
 #include <QBuffer>
@@ -655,10 +656,21 @@ void Image::load() const
     {
         Image *this2 = const_cast<Image *>(this);
         this2->shouldLoad_ = false;
-        this2->actuallyLoad();
+        this2->actuallyLoad(!std::exchange(this2->bypassCacheOnce_, false));
 #ifndef DISABLE_IMAGE_EXPIRATION_POOL
         ImageExpirationPool::instance().addImagePtr(this2->shared_from_this());
 #endif
+    }
+}
+
+void Image::retryOnNextLoad()
+{
+    assertInGuiThread();
+    if (this->empty_ && !this->url_.string.isEmpty() &&
+        this->empty_.exchange(false))
+    {
+        this->shouldLoad_ = true;
+        this->bypassCacheOnce_ = true;
     }
 }
 
@@ -862,7 +874,14 @@ void Image::actuallyLoad(bool useCache)
     }
     else
     {
-        auto request = NetworkRequest(this->url().string).concurrent();
+        const auto &source = this->url().string;
+        const auto download =
+            seventv::resolveCdnUrl(seventv::activeCdnConfig(), source);
+        auto request = NetworkRequest(download).concurrent();
+        if (download != source)
+        {
+            request = std::move(request).redactUrl();
+        }
         if (useCache)
         {
             request = std::move(request).cache();

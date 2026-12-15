@@ -839,6 +839,8 @@ set(SOURCE_FILES
         util/SelfCheck.hpp
         util/SettingsTransfer.cpp
         util/SettingsTransfer.hpp
+        util/SeventvCdn.cpp
+        util/SeventvCdn.hpp
         util/SharedPtrElementLess.hpp
         util/SignalListener.hpp
         util/StreamLink.cpp
@@ -1195,6 +1197,8 @@ set(SOURCE_FILES
         util/RedeemPin.cpp
         util/RedeemPin.hpp
         widgets/dialogs/ChannelPointsDialogSatorino.cpp
+        util/SatorinoReload.cpp
+        util/SatorinoReload.hpp
         util/SatorinoLive.cpp
         util/SatorinoLive.hpp
         util/SatorinoGames.cpp
@@ -1227,6 +1231,10 @@ set(SOURCE_FILES
         util/EmotePopupGroups.hpp
         providers/cyex/CyexBadges.cpp
         providers/cyex/CyexBadges.hpp
+        providers/cyextv/CyexTvBadges.cpp
+        providers/cyextv/CyexTvBadges.hpp
+        providers/cyextv/CyexTvLookup.cpp
+        providers/cyextv/CyexTvLookup.hpp
         singletons/SatorinoStartupUpdate.cpp
         singletons/SatorinoStartupUpdate.hpp
         providers/satorino/SatorinoBadges.cpp

@@ -5,7 +5,9 @@
 #include "messages/Image.hpp"
 
 #include "controllers/emotes/EmoteController.hpp"
+#include "messages/Emote.hpp"
 #include "mocks/BaseApplication.hpp"
+#include "providers/seventv/SeventvEmotes.hpp"
 #include "singletons/helper/GifTimer.hpp"
 #include "singletons/WindowManager.hpp"
 #include "Test.hpp"
@@ -166,6 +168,38 @@ TEST(Image, ManualRetryRecoversFailedDownload)
     const auto pixmap = image->pixmapOrLoad();
     ASSERT_TRUE(pixmap);
     EXPECT_EQ(pixmap->toImage().pixelColor(0, 0), Qt::green);
+}
+
+TEST(Image, SevenTVManualRefreshKeepsLiveSetAndRearmsFailedImages)
+{
+    ImageWindowApplication app;
+    EmoteMap current;
+    EXPECT_FALSE(SeventvEmotes::prepareChannelRefresh(current));
+
+    QTemporaryDir directory;
+    ASSERT_TRUE(directory.isValid());
+    const auto file = directory.filePath(QStringLiteral("emote.png"));
+    auto failed = Image::fromUrl(Url{QUrl::fromLocalFile(file).toString()});
+    failed->load();
+    ASSERT_TRUE(waitForImageState([&] {
+        return failed->isEmpty();
+    }));
+
+    auto emote = std::make_shared<Emote>();
+    emote->images = ImageSet(failed);
+    current.emplace(EmoteName{QStringLiteral("example")}, emote);
+    EXPECT_TRUE(SeventvEmotes::prepareChannelRefresh(current));
+    EXPECT_FALSE(failed->isEmpty());
+    EXPECT_FALSE(failed->loaded());
+    EXPECT_TRUE(emote->images.getImage2()->isEmpty());
+
+    ASSERT_TRUE(makePixmap({1, 1}, Qt::green).save(file, "PNG"));
+    failed->load();
+    ASSERT_TRUE(waitForImageState([&] {
+        return failed->loaded();
+    }));
+    EXPECT_TRUE(SeventvEmotes::prepareChannelRefresh(current));
+    EXPECT_TRUE(failed->loaded());
 }
 
 TEST(Image, BudgetKeepsImagesWithinLimit)

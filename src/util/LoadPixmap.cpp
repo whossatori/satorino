@@ -7,18 +7,27 @@
 #include "common/network/NetworkRequest.hpp"
 #include "common/network/NetworkResult.hpp"
 #include "common/QLogging.hpp"
+#include "util/SeventvCdn.hpp"
 
 #include <QBuffer>
 #include <QImageReader>
 #include <QLoggingCategory>
 #include <QPixmap>
 
+#include <utility>
+
 namespace chatterino {
 
 void loadPixmapFromUrl(const Url &url, std::function<void(QPixmap)> &&callback)
 {
-    NetworkRequest(url.string)
-        .concurrent()
+    const auto download =
+        seventv::resolveCdnUrl(seventv::activeCdnConfig(), url.string);
+    auto request = NetworkRequest(download).concurrent();
+    if (download != url.string)
+    {
+        request = std::move(request).redactUrl();
+    }
+    std::move(request)
         .cache()
         .onSuccess(
             [callback = std::move(callback), url](const NetworkResult &result) {

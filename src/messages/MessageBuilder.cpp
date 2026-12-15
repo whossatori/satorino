@@ -30,6 +30,7 @@
 #include "providers/chatsen/ChatsenBadges.hpp"
 #include "providers/chatterino/ChatterinoBadges.hpp"
 #include "providers/cyex/CyexBadges.hpp"
+#include "providers/cyextv/CyexTvBadges.hpp"
 #include "providers/colors/ColorProvider.hpp"
 #include "providers/dankchat/DankChatBadges.hpp"
 #include "providers/emoji/Emojis.hpp"
@@ -2331,6 +2332,7 @@ std::pair<MessagePtrMut, HighlightAlert> MessageBuilder::makeIrcMessage(
         builder.appendHomiesBadges(userID);
         builder.appendFolhinhaBadges(userID);
         builder.appendCyexBadges(userID);  // satorino
+        builder.appendCyexTvBadge(userID);  // satorino
         builder.appendSatorinoBadge(userID);
 
         builder.appendUsername(tags, args);
@@ -4109,6 +4111,26 @@ void MessageBuilder::appendCyexBadges(const QString &userID)
     }
 }
 
+void MessageBuilder::appendCyexTvBadge(const QString &userID)
+{
+    if (!getSettings()->showBadgesCyexTv || userID.isEmpty())
+    {
+        return;
+    }
+    auto *provider = getApp()->getCyexTvBadges();
+    if (auto element = provider ? provider->badgeFor(userID) : nullptr)
+    {
+        // Published messages are immutable. Only already-known badges are
+        // available to external badge filters at message construction time.
+        if (const auto *badge = dynamic_cast<const BadgeElement *>(element.get()))
+        {
+            this->message().externalBadges.emplace_back(
+                badge->getEmote()->name.string);
+        }
+        this->append(std::move(element));
+    }
+}
+
 void MessageBuilder::appendSatorinoBadge(const QString &userID)
 {
     if (!getSettings()->showBadgesSatorino || userID.isEmpty())
@@ -4399,6 +4421,7 @@ MessagePtr MessageBuilder::makeSelfBadgePreviewMessage(
     builder.appendHomiesBadges(userId);
     builder.appendFolhinhaBadges(userId);
     builder.appendCyexBadges(userId);  // satorino
+    builder.appendCyexTvBadge(userId);  // satorino
     builder.appendSatorinoBadge(userId);
 
     MessageParseArgs args;

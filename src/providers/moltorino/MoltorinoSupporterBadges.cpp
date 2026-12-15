@@ -304,7 +304,13 @@ void MoltorinoSupporterBadges::refreshNow()
         return;
     }
 
-    this->refreshInternal(true, std::nullopt);
+    // satorino: associate each manual action with its actual fetch.
+    std::vector<satorino::ReloadTicket> tickets;
+    if (auto ticket = satorino::ReloadScope::track("Moltorino"))
+    {
+        tickets.push_back(std::move(ticket));
+    }
+    this->refreshInternal(true, std::nullopt, std::move(tickets));
 }
 
 void MoltorinoSupporterBadges::refreshPassive()
@@ -352,12 +358,17 @@ std::vector<MoltorinoSupporterBadge> MoltorinoSupporterBadges::getBadges(
 }
 
 void MoltorinoSupporterBadges::refreshInternal(
-    bool force, std::optional<int> minimumVersion)
+    bool force, std::optional<int> minimumVersion,
+    std::vector<satorino::ReloadTicket> tickets)
 {
     assertInGuiThread();
 
     if (minimumVersion && *minimumVersion <= this->version_)
     {
+        for (const auto &ticket : tickets)
+        {
+            ticket->succeed();
+        }
         return;
     }
 
@@ -370,6 +381,8 @@ void MoltorinoSupporterBadges::refreshInternal(
 
     if (this->requestInFlight_)
     {
+        this->pendingTickets_.insert(this->pendingTickets_.end(),
+                                     tickets.begin(), tickets.end());
         this->pendingRefresh_ = true;
         this->pendingForce_ = this->pendingForce_ || force;
         if (minimumVersion && (!this->pendingMinimumVersion_ ||
@@ -387,15 +400,18 @@ void MoltorinoSupporterBadges::refreshInternal(
         .header("Accept", "application/json")
         .timeout(5000)
         .caller(this)
-        .onSuccess([this, minimumVersion](const NetworkResult &result) {
-            if (minimumVersion && *minimumVersion <= this->version_)
+        .onSuccess([this, minimumVersion, tickets](const NetworkResult &result) {
+            if (!minimumVersion || *minimumVersion > this->version_)
             {
-                return;
-            }
-
-            if (this->applyPayload(result.getData(), false, minimumVersion))
-            {
+                if (!this->applyPayload(result.getData(), false, minimumVersion))
+                {
+                    return;
+                }
                 this->saveCache(result.getData());
+            }
+            for (const auto &ticket : tickets)
+            {
+                ticket->succeed();
             }
         })
         .onError([](const NetworkResult &result) {
@@ -425,8 +441,9 @@ void MoltorinoSupporterBadges::finishRequest()
     this->pendingForce_ = false;
     this->pendingMinimumVersion_.reset();
 
-    QTimer::singleShot(0, this, [this, force, minimumVersion] {
-        this->refreshInternal(force, minimumVersion);
+    auto tickets = std::exchange(this->pendingTickets_, {});
+    QTimer::singleShot(0, this, [this, force, minimumVersion, tickets] {
+        this->refreshInternal(force, minimumVersion, tickets);
     });
 }
 

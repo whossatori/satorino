@@ -49,6 +49,7 @@
 #include "util/IncognitoBrowser.hpp"
 #include "util/LayoutCreator.hpp"
 #include "util/PostToThread.hpp"
+#include "util/SeventvCdn.hpp"
 #include "widgets/buttons/FollowButton.hpp"
 #include "widgets/buttons/LabelButton.hpp"
 #include "widgets/buttons/PixmapButton.hpp"
@@ -3876,7 +3877,9 @@ void UserInfoPopup::loadSevenTVAvatar(const QString &userID, bool isKick,
 
             // We're implementing custom caching here,
             // because we need the cached file path.
-            auto hash = hashUrl(url);
+            const auto download =
+                seventv::resolveCdnUrl(seventv::activeCdnConfig(), url);
+            auto hash = hashUrl(download);
             auto filename = getApp()->getPaths().cacheDirectory() + "/" + hash;
 
             QFile cacheFile(filename);
@@ -3886,7 +3889,7 @@ void UserInfoPopup::loadSevenTVAvatar(const QString &userID, bool isKick,
                 return;
             }
 
-            QNetworkRequest req(url);
+            QNetworkRequest req(download);
 
             // We're using this manager instead of the one provided
             // in NetworkManager, because we're on a different thread.
@@ -3896,7 +3899,7 @@ void UserInfoPopup::loadSevenTVAvatar(const QString &userID, bool isKick,
                              &QObject::deleteLater);
 
             QObject::connect(reply, &QNetworkReply::finished, this,
-                             [this, reply, url, filename, format] {
+                             [this, reply, filename, format] {
                                  if (reply->error() == QNetworkReply::NoError)
                                  {
                                      this->saveCacheAvatar(reply->readAll(),

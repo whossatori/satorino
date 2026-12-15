@@ -534,6 +534,7 @@ public:
                                           true};
     BoolSetting showBadgesMoltorino = {"/appearance/badges/moltorino", true};
     BoolSetting showBadgesCyex = {"/appearance/badges/cyex", true};  // satorino
+    BoolSetting showBadgesCyexTv = {"/satorino/badges/cyextv", true};
     BoolSetting showBadgesSatorino = {"/appearance/badges/satorino", true};
     BoolSetting showBadgesFolhinha = {"/appearance/badges/folhinha", true};
     BoolSetting showBadgesFfzAp = {"/appearance/badges/ffzap", true};
@@ -1477,18 +1478,29 @@ public:
         "/satorino/live/gamesV2", {}};
     // satorino: same per-game colour, live repaint only.
     BoolSetting satorinoLiveGameStar = {"/satorino/live/gameStar", true};
+    // satorino: include attached Twitch splits without changing the saved list.
+    BoolSetting satorinoLiveAllOpen = {"/satorino/live/allOpen", false};
     BoolSetting satorinoLiveDesktop = {"/satorino/live/desktop", false};
     BoolSetting satorinoLiveDiscordEnabled = {"/satorino/live/discordEnabled",
                                               false};
+    // satorino: keep the original master switch and go-live ping key.
+    BoolSetting satorinoDiscordGoLive = {"/satorino/live/discord/goLive", true};
+    BoolSetting satorinoDiscordTitle = {"/satorino/live/discord/title", false};
+    BoolSetting satorinoDiscordOffline = {"/satorino/live/discord/offline", false};
+    QStringSetting satorinoDiscordTitlePing = {"/satorino/live/discord/titlePing", ""};
+    QStringSetting satorinoDiscordOfflinePing = {"/satorino/live/discord/offlinePing", ""};
     QStringSetting satorinoLiveDiscordUrl = {"/satorino/live/discordWebhook",
                                              ""};
     QStringSetting satorinoLiveDiscordUserId = {"/satorino/live/discordUserId",
                                                 ""};
     // satorino: versioned JSON pins/cache by Twitch room ID; auto key reserved only.
     QStringSetting satorinoRedeemsState = {"/satorino/redeems/state", "{}"};
+    // satorino: group only manual emote and badge reload results.
+    BoolSetting satorinoOneReloadMessage = {"/satorino/emotes/oneReloadMessage", true};
     // satorino: independent of 7TV/account settings; applied live by the label.
     BoolSetting satorinoAnimatedTitlePaint = {"/satorino/title/animatedPaint",
                                               true};
+    QStringSetting satorinoSevenTVCDNUrl = {"/satorino/seventv/cdnUrl", ""};
     BoolSetting satorinoSplitSubEmotesByTier = {
         "/satorino/emotePopup/splitSubEmotesByTier", true};
     EnumStringSetting<satorino::TwitchPopupFormatLayout> satorinoSubEmoteFormatLayout = {

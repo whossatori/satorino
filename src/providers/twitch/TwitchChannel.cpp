@@ -4,6 +4,8 @@
 
 #include "providers/twitch/TwitchChannel.hpp"
 
+#include "util/SatorinoReload.hpp"  // satorino: manual reload completion
+
 #include "Application.hpp"
 #include "common/Common.hpp"
 #include "common/network/NetworkRequest.hpp"
@@ -1043,10 +1045,11 @@ void TwitchChannel::refreshTwitchChannelEmotes(bool manualRefresh)
         getApp()->getAccounts()->twitch.getCurrent()->getUserId();
     const auto requestRoomId = this->roomId();
 
+    const auto ticket = satorino::ReloadScope::track("Twitch follower emotes");
     getHelix()->getFollowedChannel(
         requestUserId, requestRoomId, nullptr,
         [weak{this->weakFromThis()}, makeEmotes, requestUserId,
-         requestRoomId](const auto &chan) {
+         requestRoomId, ticket](const auto &chan) {
             auto self = weak.lock();
             if (!self)
             {
@@ -1069,13 +1072,17 @@ void TwitchChannel::refreshTwitchChannelEmotes(bool manualRefresh)
                      : std::nullopt);
             if (!chan)
             {
+                if (ticket)
+                {
+                    ticket->succeed();
+                }
                 return;
             }
             const TwitchPopupEmoteRequest popupRequest{
                 requestRoomId, self->twitchPopupEmotesGeneration_};
             getHelix()->getChannelEmotes(
                 requestRoomId,
-                [weak, makeEmotes, popupRequest](const auto &emotes) {
+                [weak, makeEmotes, popupRequest, ticket](const auto &emotes) {
                     auto self = weak.lock();
                     if (!self)
                     {
@@ -1085,14 +1092,21 @@ void TwitchChannel::refreshTwitchChannelEmotes(bool manualRefresh)
                     self->localTwitchEmotes_.set(
                         std::make_shared<EmoteMap>(makeEmotes(emotes)));
                     self->setTwitchPopupEmotes(popupRequest, emotes);
+                    if (ticket)
+                    {
+                        ticket->succeed();
+                    }
                 },
-                [weak] {
+                [weak, ticket] {
                     auto self = weak.lock();
                     if (!self)
                     {
                         return;
                     }
-                    self->addSystemMessage("Failed to load follower emotes.");
+                    if (!ticket)
+                    {
+                        self->addSystemMessage("Failed to load follower emotes.");
+                    }
                 });
         },
         [](const auto &error) {
@@ -1261,13 +1275,22 @@ void TwitchChannel::refreshFFZChannelEmotes(bool manualRefresh)
 void TwitchChannel::refreshBadgesProviders()
 {
     getApp()->getHomiesBadges()->loadHomiesBadges();
-    this->addSystemMessage("Homies badges reloaded.");
+    if (!satorino::ReloadScope::active())
+    {
+        this->addSystemMessage("Homies badges reloaded.");
+    }
     getApp()->getFolhinhaBadges()->loadFolhinhaBadges();
-    this->addSystemMessage("FolhinhaBot badges reloaded.");
+    if (!satorino::ReloadScope::active())
+    {
+        this->addSystemMessage("FolhinhaBot badges reloaded.");
+    }
     if (auto *badges = getApp()->getMoltorinoSupporterBadges())
     {
         badges->refreshNow();
-        this->addSystemMessage("Moltorino badges reloaded.");
+        if (!satorino::ReloadScope::active())
+        {
+            this->addSystemMessage("Moltorino badges reloaded.");
+        }
     }
 }
 
@@ -1279,15 +1302,21 @@ void TwitchChannel::refreshSevenTVChannelEmotes(bool manualRefresh)
         return;
     }
 
-    bool cacheHit = readProviderEmotesCache(
-        this->roomId(), "seventv", [this](auto jsonDoc) {
-            const auto json = jsonDoc.object();
-            const auto emoteSet = json["emote_set"].toObject();
-            const auto parsedEmotes = emoteSet["emotes"].toArray();
-            auto emoteMap = seventv::detail::parseEmotes(
-                parsedEmotes, SeventvEmoteSetKind::Channel);
-            this->setSeventvEmotes(std::make_shared<const EmoteMap>(emoteMap));
-        });
+    const bool keepLiveSet =
+        manualRefresh &&
+        SeventvEmotes::prepareChannelRefresh(*this->seventvEmotes());
+    bool cacheHit = keepLiveSet ||
+                    readProviderEmotesCache(
+                        this->roomId(), "seventv", [this](auto jsonDoc) {
+                            const auto json = jsonDoc.object();
+                            const auto emoteSet = json["emote_set"].toObject();
+                            const auto parsedEmotes =
+                                emoteSet["emotes"].toArray();
+                            auto emoteMap = seventv::detail::parseEmotes(
+                                parsedEmotes, SeventvEmoteSetKind::Channel);
+                            this->setSeventvEmotes(
+                                std::make_shared<const EmoteMap>(emoteMap));
+                        });
 
     SeventvEmotes::loadChannelEmotes(
         this->weak_from_this(), this->roomId(),

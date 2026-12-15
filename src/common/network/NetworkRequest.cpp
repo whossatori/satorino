@@ -90,6 +90,12 @@ NetworkRequest NetworkRequest::sensitive() &&
     return std::move(*this);
 }
 
+NetworkRequest NetworkRequest::redactUrl() &&
+{
+    this->data->redactUrl = true;
+    return std::move(*this);
+}
+
 NetworkRequest NetworkRequest::hideRequestBody() &&
 {
     this->data->hideRequestBody = true;

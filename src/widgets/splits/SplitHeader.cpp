@@ -4,6 +4,8 @@
 
 #include "widgets/splits/SplitHeader.hpp"
 
+#include "util/SatorinoReload.hpp"  // satorino: manual reload completion
+
 #include "Application.hpp"
 #include "common/network/NetworkCommon.hpp"
 #include "common/network/NetworkRequest.hpp"
@@ -2702,6 +2704,7 @@ void SplitHeader::reloadChannelEmotes()
     this->lastReloadedChannelEmotes_ = now;
 
     auto channel = this->split_->getSelectedChannel();
+    satorino::ReloadScope reload(channel);  // satorino: menu or hotkey
 
     if (auto *twitchChannel = dynamic_cast<TwitchChannel *>(channel.get()))
     {
@@ -2728,6 +2731,7 @@ void SplitHeader::reloadSubscriberEmotes()
     this->lastReloadedSubEmotes_ = now;
 
     auto channel = this->split_->getSelectedChannel();
+    satorino::ReloadScope reload(channel);  // satorino: menu or hotkey
     if (auto *twitchChannel = dynamic_cast<TwitchChannel *>(channel.get()))
     {
         twitchChannel->refreshTwitchChannelEmotes(true);

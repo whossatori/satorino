@@ -30,6 +30,8 @@
 #include "util/Helpers.hpp"
 #include "util/PostToThread.hpp"
 
+#include <QStringBuilder>
+
 using namespace Qt::Literals::StringLiterals;
 using namespace std::chrono_literals;
 
@@ -113,17 +115,22 @@ std::pair<std::shared_ptr<MessageThread>, MessagePtr>
 
 void KickChannel::reloadSeventvEmotes(bool manualRefresh)
 {
-    bool cacheHit = readProviderEmotesCache(
-        u"kick." % QString::number(this->userID()), "seventv",
-        [this](const auto &jsonDoc) {
-            const auto json = jsonDoc.object();
-            const auto emoteSet = json["emote_set"].toObject();
-            const auto parsedEmotes = emoteSet["emotes"].toArray();
-            auto emoteMap = seventv::detail::parseEmotes(
-                parsedEmotes, SeventvEmoteSetKind::Channel);
-            this->seventvEmotes_.set(
-                std::make_shared<const EmoteMap>(emoteMap));
-        });
+    const bool keepLiveSet =
+        manualRefresh &&
+        SeventvEmotes::prepareChannelRefresh(*this->seventvEmotes());
+    bool cacheHit = keepLiveSet ||
+                    readProviderEmotesCache(
+                        u"kick." % QString::number(this->userID()), "seventv",
+                        [this](const auto &jsonDoc) {
+                            const auto json = jsonDoc.object();
+                            const auto emoteSet = json["emote_set"].toObject();
+                            const auto parsedEmotes =
+                                emoteSet["emotes"].toArray();
+                            auto emoteMap = seventv::detail::parseEmotes(
+                                parsedEmotes, SeventvEmoteSetKind::Channel);
+                            this->seventvEmotes_.set(
+                                std::make_shared<const EmoteMap>(emoteMap));
+                        });
 
     SeventvEmotes::loadKickChannelEmotes(
         this->weakFromThis(), this->userID(),

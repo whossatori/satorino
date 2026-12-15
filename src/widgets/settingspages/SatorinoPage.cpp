@@ -8,13 +8,16 @@
 #include "singletons/Settings.hpp"
 #include "Application.hpp"  // satorino: GUI status snapshot
 #include "singletons/WindowManager.hpp"
+#include "util/SeventvCdn.hpp"
 #include "widgets/settingspages/GeneralPageView.hpp"
 #include "widgets/settingspages/SettingWidget.hpp"
 
+#include <QComboBox>
 #include <QFrame>
 #include <QShowEvent>
 #include <QHideEvent>
 #include <QLabel>
+#include <QLineEdit>
 #include <QPushButton>
 #include <QColor>
 #include <QPalette>
@@ -72,6 +75,14 @@ void SatorinoPage::initLayout(GeneralPageView &layout)
                      "wheel.")
         ->addTo(layout);
     layout.addTitle("Appearance");
+    // satorino: scoped to the initiating split.
+    SettingWidget::checkbox("Show one message when reloading emotes and badges",
+                            getSettings()->satorinoOneReloadMessage)
+        ->addTo(layout);
+    SettingWidget::checkbox("Show cyex.tv badges", getSettings()->showBadgesCyexTv)
+        ->setTooltip("Sends Twitch user IDs to cyex.tv in batches to look up "
+                     "badges. Separate from Cyex Deck.")
+        ->addTo(layout);
     SettingWidget::checkbox("Animated title paint",
                             getSettings()->satorinoAnimatedTitlePaint)
         ->setTooltip("Fill the main window title with the animated satorino "
@@ -87,6 +98,110 @@ void SatorinoPage::initLayout(GeneralPageView &layout)
         ->addKeywords({"Twitch", "follower", "emote popup", "format"})
         ->addTo(layout);
     this->addEmotePriority(layout);
+
+    layout.addTitle("7TV images");
+    {
+        auto &setting = getSettings()->satorinoSevenTVCDNUrl;
+        auto *group = new QWidget;
+        auto *column = new QVBoxLayout(group);
+        column->setContentsMargins(0, 0, 0, 0);
+        auto *row = new QHBoxLayout;
+        auto *label = new QLabel("7TV CDN URL", group);
+        auto *provider = new QComboBox(group);
+        provider->setAccessibleName("7TV image provider");
+        provider->setFocusPolicy(Qt::StrongFocus);
+        provider->addItem("7TV (default)", QStringLiteral(""));
+        provider->addItem("wsrv.nl",
+                          QStringLiteral("https://wsrv.nl/?n=-1&url={url}"));
+        provider->addItem("cdn.lilb.dev",
+                          QStringLiteral("https://cdn.lilb.dev"));
+        const int custom = provider->count();
+        provider->addItem("Custom");
+
+        auto *edit = new QLineEdit(group);
+        edit->setPlaceholderText("cdn.7tv.app (default)");
+        edit->setClearButtonEnabled(true);
+        label->setBuddy(edit);
+        auto *reset = new QPushButton("Reset", group);
+        reset->setAutoDefault(false);
+        row->addWidget(label);
+        row->addWidget(provider);
+        row->addWidget(edit, 1);
+        row->addWidget(reset);
+        column->addLayout(row);
+        group->setToolTip("HTTPS mirror: https://cdn.example.com\n"
+                          "Proxy: https://wsrv.nl/?n=-1&url={url}");
+
+        auto *error = new QLabel("Enter a valid HTTPS mirror or proxy URL with "
+                                 "one {url} placeholder.",
+                                 group);
+        error->setWordWrap(true);
+        error->hide();
+        column->addWidget(error);
+        for (const auto *text :
+             {"Leave empty to use the default 7TV CDN. Requires restart.",
+              "A custom server can see your IP address and which images you "
+              "load."})
+        {
+            auto *note = new QLabel(text, group);
+            note->setWordWrap(true);
+            column->addWidget(note);
+        }
+
+        // The URL is the only persisted value. Existing profiles select their
+        // matching preset automatically, including when settings are restored.
+        const auto display = [provider, custom, edit,
+                              error](const QString &value) {
+            const int index = provider->findData(value);
+            provider->setCurrentIndex(index < 0 ? custom : index);
+            edit->setText(value);
+            error->setVisible(!seventv::parseCdnConfig(value));
+        };
+        setting.connect(display, this->managedConnections_);
+
+        const auto save = [&setting, display, error](const QString &value) {
+            if (!seventv::parseCdnConfig(value))
+            {
+                error->show();
+                return;
+            }
+            // Freeze the old value even if no images have loaded yet.
+            seventv::activeCdnConfig();
+            const auto trimmed = value.trimmed();
+            if (setting.getValue() == trimmed)
+            {
+                display(trimmed);
+                return;
+            }
+            setting.setValue(trimmed);
+        };
+        QObject::connect(provider, &QComboBox::activated, group,
+                         [provider, custom, edit, save](int index) {
+                             if (index == custom)
+                             {
+                                 edit->setFocus();
+                                 edit->selectAll();
+                                 return;
+                             }
+                             save(provider->itemData(index).toString());
+                         });
+        QObject::connect(edit, &QLineEdit::textEdited, group,
+                         [provider, custom, error] {
+                             provider->setCurrentIndex(custom);
+                             error->hide();
+                         });
+        QObject::connect(edit, &QLineEdit::editingFinished, group,
+                         [edit, save] {
+                             save(edit->text());
+                         });
+        QObject::connect(reset, &QPushButton::clicked, group, [save] {
+            save(QString{});
+        });
+        layout.addWidget(group,
+                         {"7TV CDN URL", "proxy", "mirror", "images", "emotes",
+                          "wsrv", "cdn.lilb.dev", "custom", "cache"});
+    }
+
     layout.addTitle("Chat");
     SettingWidget::dropdown("Community gift subs",
                             getSettings()->satorinoGiftSubsDisplay)

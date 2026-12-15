@@ -28,6 +28,17 @@ void NotificationController::syncSatorinoWatchList()
     this->satorinoLive_->setWatched(names);
 }
 
+void NotificationController::setSatorinoSplit(const QObject *split,
+                                               const QStringList &logins)
+{
+    if (!this->satorinoLive_)
+    {
+        this->satorinoLive_ = std::make_shared<satorino::LiveNotifications>();
+        this->syncSatorinoWatchList();
+    }
+    this->satorinoLive_->setSplit(split, logins);
+}
+
 void NotificationController::observeSatorinoLive(
     const QString &login, const std::optional<HelixStream> &stream)
 {

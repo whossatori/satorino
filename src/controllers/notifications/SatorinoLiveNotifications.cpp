@@ -21,26 +21,89 @@
 
 namespace chatterino::satorino {
 
+namespace {
+
+DiscordEvents discordEvents()
+{
+    const auto *settings = getSettings();
+    return {settings->satorinoLiveDiscordEnabled.getValue(),
+            settings->satorinoDiscordGoLive.getValue(),
+            settings->satorinoDiscordTitle.getValue(),
+            settings->satorinoDiscordOffline.getValue()};
+}
+
+QString eventPing(LiveEvent event)
+{
+    const auto *settings = getSettings();
+    switch (event)
+    {
+        case LiveEvent::GoLive:
+            return settings->satorinoLiveDiscordUserId.getValue().trimmed();
+        case LiveEvent::Title:
+            return settings->satorinoDiscordTitlePing.getValue().trimmed();
+        case LiveEvent::Offline:
+            return settings->satorinoDiscordOfflinePing.getValue().trimmed();
+    }
+    return {};
+}
+
+bool suppressed()
+{
+    return getApp()->getStreamerMode()->isEnabled() &&
+           getSettings()->streamerModeSuppressLiveNotifications;
+}
+
+}  // namespace
+
 LiveNotifications::LiveNotifications()
 {
     this->clock_.start();
+    getSettings()->satorinoLiveAllOpen.connect(
+        [this](auto, auto) { this->updateSelection(); }, this->connections_);
+    this->titleTimer_.setSingleShot(true);
+    this->titleTimer_.setTimerType(Qt::PreciseTimer);
+    QObject::connect(&this->titleTimer_, &QTimer::timeout, this,
+                     &LiveNotifications::publishTitles);
+    const auto cancelTitles = [this](auto, auto) {
+        this->titleTimer_.stop();
+        this->tracker_.cancelTitles();
+    };
+    getSettings()->satorinoLiveDiscordEnabled.connect(cancelTitles, this->connections_);
+    getSettings()->satorinoDiscordTitle.connect(cancelTitles, this->connections_);
     this->timer_.setSingleShot(true);
+    this->timer_.setTimerType(Qt::PreciseTimer);
     QObject::connect(&this->timer_, &QTimer::timeout, this, [this] {
         this->pump();
     });
 }
 
+bool LiveNotifications::isWatched(const QString &login) const
+{
+    return this->watched_.contains(normalizedLogin(login));
+}
+
 void LiveNotifications::setWatched(const QStringList &logins)
 {
-    this->watched_.clear();
-    for (const auto &name : logins)
+    if (this->manual_ != logins)
     {
-        const auto login = normalizedLogin(name);
-        if (!login.isEmpty() && !this->watched_.contains(login))
-        {
-            this->watched_.push_back(login);
-        }
+        this->manual_ = logins;
+        this->updateSelection();
     }
+}
+
+void LiveNotifications::setSplit(const QObject *split, const QStringList &logins)
+{
+    for (const auto &name : this->open_.update(split, logins))
+    {
+        this->tracker_.resetBaseline(name);
+    }
+    this->updateSelection();
+}
+
+void LiveNotifications::updateSelection()
+{
+    this->watched_ = this->open_.selected(
+        this->manual_, getSettings()->satorinoLiveAllOpen.getValue());
     this->tracker_.retain(this->watched_);
 }
 
@@ -49,16 +112,35 @@ void LiveNotifications::observe(const QString &login,
 {
     assertInGuiThread();
     const auto name = normalizedLogin(login);
-    if (!this->watched_.contains(name) ||
-        !this->tracker_.observe(name, stream.has_value(),
-                                stream ? stream->id : QString{},
-                                this->clock_.elapsed()))
+    if (!this->watched_.contains(name))
     {
         return;
     }
-    // Honor the existing streamer-mode suppression for both destinations.
-    if (getApp()->getStreamerMode()->isEnabled() &&
-        getSettings()->streamerModeSuppressLiveNotifications)
+    const bool mute = suppressed();
+    const auto events = discordEvents();
+    StreamObservation observation;
+    if (stream)
+    {
+        observation = {true, stream->id, stream->title,
+                       QDateTime::fromString(stream->startedAt, Qt::ISODate)};
+    }
+    const auto transition = this->tracker_.update(
+        name, observation, this->clock_.elapsed(), QDateTime::currentDateTimeUtc(),
+        !mute && events.allows(LiveEvent::Title));
+    if (mute)
+    {
+        return;
+    }
+    if (transition.titlePending && !this->titleTimer_.isActive())
+    {
+        this->titleTimer_.start(GoLiveTracker::TITLE_QUIET_MS);
+    }
+    if (transition.offline && events.allows(LiveEvent::Offline))
+    {
+        this->sendEvent(LiveEvent::Offline, name,
+                        offlineMessage(name, transition.duration));
+    }
+    if (!transition.goLive)
     {
         return;
     }
@@ -66,33 +148,56 @@ void LiveNotifications::observe(const QString &login,
     {
         getApp()->getToasts()->sendChannelNotification(name, stream->title);
     }
-    if (getSettings()->satorinoLiveDiscordEnabled.getValue())
+    if (events.allows(LiveEvent::GoLive))
     {
-        const auto userId =
-            getSettings()->satorinoLiveDiscordUserId.getValue().trimmed();
-        Pending item{getSettings()->satorinoLiveDiscordUrl.getValue().trimmed(),
-                     userId,
-                     liveWebhookMessage(name, stream->userName, stream->title,
-                                        stream->gameName, userId),
-                     0,
-                     false,
-                     {},
-                     name};
-        this->enqueue(std::move(item));
+        const auto ping = eventPing(LiveEvent::GoLive);
+        this->enqueue({getSettings()->satorinoLiveDiscordUrl.getValue().trimmed(),
+                       ping,
+                       liveWebhookMessage(name, stream->userName, stream->title,
+                                          stream->gameName, ping),
+                       0, false, {}, name, LiveEvent::GoLive});
+    }
+}
+
+void LiveNotifications::sendEvent(LiveEvent event, const QString &name,
+                                  const QString &body)
+{
+    const auto ping = eventPing(event);
+    this->enqueue({getSettings()->satorinoLiveDiscordUrl.getValue().trimmed(),
+                   ping, discordEventMessage(body, ping),
+                   0, false, {}, name, event});
+}
+
+void LiveNotifications::publishTitles()
+{
+    int next = 0;
+    const auto changes = this->tracker_.takeTitles(this->clock_.elapsed(), next);
+    if (next > 0)
+    {
+        this->titleTimer_.start(next);
+    }
+    if (suppressed() || !discordEvents().allows(LiveEvent::Title))
+    {
+        return;
+    }
+    for (const auto &change : changes)
+    {
+        this->sendEvent(LiveEvent::Title, change.login,
+                        change.login + " changed title: " + change.before +
+                            QStringLiteral(" \u2192 ") + change.after);
     }
 }
 
 void LiveNotifications::test(std::function<void(QString)> result)
 {
     // Explicit user action; may test without enabling automatic go-live delivery.
-    const auto userId =
-        getSettings()->satorinoLiveDiscordUserId.getValue().trimmed();
+    const auto ping = eventPing(LiveEvent::GoLive);
     this->enqueue(
         {getSettings()->satorinoLiveDiscordUrl.getValue().trimmed(),
-         userId,
-         discordWebhookMessage("satorino webhook test. Notifications work "
+         ping,
+         discordEventMessage("satorino webhook test. Notifications work "
                                "only while satorino is running.",
-                               userId),
+                               ping),
          0,
          true,
          std::move(result),
@@ -130,13 +235,18 @@ void LiveNotifications::pump()
     {
         return;
     }
+    const auto wait = this->pacing_.waitMs(this->clock_.elapsed());
+    if (wait > 0)
+    {
+        this->timer_.start(wait);
+        return;
+    }
     auto &item = this->queue_.front();
-    if ((!item.test && (!getSettings()->satorinoLiveDiscordEnabled.getValue() ||
+    if ((!item.test && (!discordEvents().allows(item.event) || suppressed() ||
                         !this->watched_.contains(item.login))) ||
         item.endpoint !=
             getSettings()->satorinoLiveDiscordUrl.getValue().trimmed() ||
-        item.userId !=
-            getSettings()->satorinoLiveDiscordUserId.getValue().trimmed())
+        item.ping != eventPing(item.event))
     {
         this->finish("Discord notification cancelled after settings changed.");
         return;
@@ -170,11 +280,6 @@ void LiveNotifications::completed(const NetworkResult &result)
         return;
     }
     const int status = result.status().value_or(0);
-    if (status >= 200 && status < 300)
-    {
-        this->finish("Discord message sent.");
-        return;
-    }
     auto retryAfter = result.retryAfter();
     if (status == 429 && retryAfter.isEmpty())
     {
@@ -187,12 +292,18 @@ void LiveNotifications::completed(const NetworkResult &result)
         }
     }
     auto &item = this->queue_.front();
-    const auto delay = webhookRetryDelay(status, item.retries, retryAfter,
-                                         QDateTime::currentDateTimeUtc());
-    if (delay)
+    const auto now = this->clock_.elapsed();
+    const bool retry = this->pacing_.completed(
+        status, item.retries, retryAfter, now, QDateTime::currentDateTimeUtc());
+    if (status >= 200 && status < 300)
+    {
+        this->finish("Discord message sent.");
+        return;
+    }
+    if (retry)
     {
         ++item.retries;
-        this->timer_.start(*delay);
+        this->timer_.start(this->pacing_.waitMs(now));
         qCWarning(chatterinoNotification)
             << "Discord notification retry scheduled; HTTP status" << status;
         return;
@@ -217,7 +328,7 @@ void LiveNotifications::finish(const QString &message)
     }
     if (!this->queue_.empty())
     {
-        this->timer_.start(500);
+        this->timer_.start(this->pacing_.waitMs(this->clock_.elapsed()));
     }
 }
 

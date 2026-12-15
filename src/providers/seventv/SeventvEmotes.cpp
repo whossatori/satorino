@@ -4,6 +4,8 @@
 
 #include "providers/seventv/SeventvEmotes.hpp"
 
+#include "util/SatorinoReload.hpp"  // satorino: manual reload completion
+
 #include "Application.hpp"
 #include "common/Literals.hpp"
 #include "common/network/NetworkResult.hpp"
@@ -25,6 +27,7 @@
 #include <QJsonObject>
 #include <QNetworkReply>
 #include <QScopeGuard>
+#include <QStringBuilder>
 #include <QStringView>
 #include <QThread>
 #include <QTimer>
@@ -170,7 +173,9 @@ CreateEmoteResult createEmote(const QJsonObject &activeEmote,
         .tags = tags,
     });
 
-    return {emote, emoteId, emoteName, !emote.images.getImage1()->isEmpty()};
+    // A shared image can be empty after a failed download despite valid metadata.
+    return {emote, emoteId, emoteName,
+            !emote.images.getImage1()->url().string.isEmpty()};
 }
 
 bool checkEmoteVisibility(const QJsonObject &emoteData,
@@ -350,14 +355,29 @@ void SeventvEmotes::setGlobalEmotes(std::shared_ptr<const EmoteMap> emotes)
     this->global_.set(std::move(emotes));
 }
 
+bool SeventvEmotes::prepareChannelRefresh(const EmoteMap &current)
+{
+    // Keep the live set (including websocket changes) until the API succeeds.
+    // A timeout must not replace it with an older on-disk snapshot.
+    for (const auto &[name, emote] : current)
+    {
+        const auto &images = emote->images;
+        images.getImage1()->retryOnNextLoad();
+        images.getImage2()->retryOnNextLoad();
+        images.getImage3()->retryOnNextLoad();
+    }
+    return !current.empty();
+}
+
 void SeventvEmotes::loadChannelEmotes(
     const std::weak_ptr<Channel> &channel, const QString &channelId,
     std::function<void(EmoteMap &&, ChannelInfo)> callback, bool manualRefresh,
     bool cacheHit)
 {
+    const auto ticket = satorino::ReloadScope::track("7TV");
     auto loadAttempt = std::make_shared<std::function<void(int)>>();
     *loadAttempt = [channel, channelId, callback = std::move(callback),
-                    manualRefresh, cacheHit,
+                    manualRefresh, cacheHit, ticket,
                     loadAttempt](int attempt) mutable -> void {
         qCDebug(chatterinoSeventv)
             << "Reloading 7TV Channel Emotes" << channelId << manualRefresh
@@ -365,7 +385,7 @@ void SeventvEmotes::loadChannelEmotes(
 
         getApp()->getSeventvAPI()->getUserByTwitchID(
             channelId,
-            [callback, channel, channelId, manualRefresh, loadAttempt](
+            [callback, channel, channelId, manualRefresh, ticket, loadAttempt](
                 const auto &json, const auto &raw) {
                 auto cleanup = qScopeGuard([loadAttempt] {
                     *loadAttempt = {};
@@ -410,6 +430,14 @@ void SeventvEmotes::loadChannelEmotes(
                     return;
                 }
 
+                if (ticket)
+                {
+                    if (!json.isEmpty())
+                    {
+                        ticket->succeed();
+                    }
+                    return;
+                }
                 if (manualRefresh)
                 {
                     if (hasEmotes)
@@ -423,7 +451,7 @@ void SeventvEmotes::loadChannelEmotes(
                     }
                 }
             },
-            [channelId, channel, manualRefresh, cacheHit, attempt,
+            [channelId, channel, manualRefresh, cacheHit, ticket, attempt,
              loadAttempt](const auto &result) mutable {
                 maybeRetryTimeoutRequest(
                     channelId, channel, result, attempt,
@@ -438,7 +466,7 @@ void SeventvEmotes::loadChannelEmotes(
                             (*loadAttempt)(attempt + 1);
                         }
                     },
-                    [channelId, channel, manualRefresh, cacheHit, result,
+                    [channelId, channel, manualRefresh, cacheHit, ticket, result,
                      loadAttempt]() {
                         auto cleanup = qScopeGuard([loadAttempt] {
                             *loadAttempt = {};
@@ -446,6 +474,11 @@ void SeventvEmotes::loadChannelEmotes(
                         auto shared = channel.lock();
                         if (!shared)
                         {
+                            return;
+                        }
+                        if (ticket)
+                        {
+                            ticket->emoteError(result.status());
                             return;
                         }
                         if (result.status() == 404)
@@ -488,9 +521,10 @@ void SeventvEmotes::loadKickChannelEmotes(
     std::function<void(EmoteMap &&, ChannelInfo)> callback, bool manualRefresh,
     bool cacheHit)
 {
+    const auto ticket = satorino::ReloadScope::track("7TV");
     auto loadAttempt = std::make_shared<std::function<void(int)>>();
     *loadAttempt = [channel, userID, callback = std::move(callback),
-                    manualRefresh, cacheHit,
+                    manualRefresh, cacheHit, ticket,
                     loadAttempt](int attempt) mutable -> void {
         qCDebug(chatterinoSeventv)
             << "Reloading Kick 7TV Channel Emotes" << userID << manualRefresh
@@ -498,7 +532,7 @@ void SeventvEmotes::loadKickChannelEmotes(
 
         getApp()->getSeventvAPI()->getUserByKickID(
             userID,
-            [callback, channel, manualRefresh, userID, loadAttempt](
+            [callback, channel, manualRefresh, userID, ticket, loadAttempt](
                 const auto &json, const auto &raw) {
                 auto cleanup = qScopeGuard([loadAttempt] {
                     *loadAttempt = {};
@@ -544,6 +578,14 @@ void SeventvEmotes::loadKickChannelEmotes(
                     return;
                 }
 
+                if (ticket)
+                {
+                    if (!json.isEmpty())
+                    {
+                        ticket->succeed();
+                    }
+                    return;
+                }
                 if (manualRefresh)
                 {
                     if (hasEmotes)
@@ -557,7 +599,7 @@ void SeventvEmotes::loadKickChannelEmotes(
                     }
                 }
             },
-            [userID, channel, manualRefresh, cacheHit, attempt,
+            [userID, channel, manualRefresh, cacheHit, ticket, attempt,
              loadAttempt](const auto &result) mutable {
                 maybeRetryTimeoutRequest(
                     QString::number(userID), channel, result, attempt,
@@ -572,7 +614,7 @@ void SeventvEmotes::loadKickChannelEmotes(
                             (*loadAttempt)(attempt + 1);
                         }
                     },
-                    [userID, channel, manualRefresh, cacheHit, result,
+                    [userID, channel, manualRefresh, cacheHit, ticket, result,
                      loadAttempt]() {
                         auto cleanup = qScopeGuard([loadAttempt] {
                             *loadAttempt = {};
@@ -580,6 +622,11 @@ void SeventvEmotes::loadKickChannelEmotes(
                         auto shared = channel.lock();
                         if (!shared)
                         {
+                            return;
+                        }
+                        if (ticket)
+                        {
+                            ticket->emoteError(result.status());
                             return;
                         }
                         if (result.status() == 404)
