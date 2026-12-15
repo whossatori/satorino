@@ -50,6 +50,8 @@ public:
     NetworkRequest hideRequestBody() &&;
     // satorino: redact URL/body even in verbose debug logs; never cache secrets.
     NetworkRequest sensitive() &&;
+    // Hide a custom endpoint in logs without disabling the image cache.
+    NetworkRequest redactUrl() &&;
 
     NetworkRequest payload(const QByteArray &payload) &&;
     NetworkRequest cache() &&;

@@ -50,10 +50,12 @@ public:
     bool hideRequestBody = false;
     // satorino: all log paths use a redacted URL for private requests.
     bool sensitive = false;
+    bool redactUrl = false;
     QUrl logUrl() const
     {
-        return this->sensitive ? QUrl("redacted:private-request")
-                               : this->request.url();
+        return (this->sensitive || this->redactUrl)
+                   ? QUrl("redacted:private-request")
+                   : this->request.url();
     }
 
     NetworkSuccessCallback onSuccess;

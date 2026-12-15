@@ -18,6 +18,7 @@
 #include "util/Helpers.hpp"
 #include "util/MemoryReclaimer.hpp"
 #include "util/PostToThread.hpp"
+#include "util/SeventvCdn.hpp"
 
 #include <boost/functional/hash.hpp>
 #include <QBuffer>
@@ -862,7 +863,14 @@ void Image::actuallyLoad(bool useCache)
     }
     else
     {
-        auto request = NetworkRequest(this->url().string).concurrent();
+        const auto &source = this->url().string;
+        const auto download =
+            seventv::resolveCdnUrl(seventv::activeCdnConfig(), source);
+        auto request = NetworkRequest(download).concurrent();
+        if (download != source)
+        {
+            request = std::move(request).redactUrl();
+        }
         if (useCache)
         {
             request = std::move(request).cache();
