@@ -1147,6 +1147,40 @@ custom badges use the user's own versioned 1x/2x/4x images. New messages
 use the latest successful snapshot. The Windows app build and in-app badge
 checks are **NOT RUN**.
 
+## cyex.tv Twitch badges
+
+**Satorino → Appearance → Show cyex.tv badges** and **General → Visible
+badges → cyex.tv** control the same setting, `/satorino/badges/cyextv`.
+It starts enabled, like Cyex Deck. Turning it off stops new lookups and
+clears the pending queue and chatter cache. Cyex Deck and Satorino retain
+their own switches. This provider displays badges only.
+
+When enabled, Satorino sends Twitch user IDs to api.cyex.tv for badge
+lookup. The API requests use private logging, no credentials and no disk
+cache. The public catalogue is revalidated every 30 minutes with its ETag.
+The client collects new chatters for 250 ms, requests up to 100 at a time
+and spaces request starts by at least 500 ms across both endpoints. A 429
+or 503 pauses both according to Retry-After and local backoff. The queue
+holds up to 5,000 distinct pending IDs. The in-memory cache holds up to
+20,000 results for ten minutes with a badge or five minutes without one.
+
+Only rows waiting for a newly resolved badge need to rebuild on lookup.
+After three failed attempts, up to 5,000 weak references allow a later
+message to reconnect earlier rows without keeping those rows alive.
+Message filters see only badges known when the message was built.
+The name in the tooltip comes from the catalogue. Chat uses the 18, 36
+and 72 px WebP files, the shared image budget and animation clock, and
+the same downsampling helper as Cyex Deck.
+
+Sync hot files include `MessageLayout` and `MessageLayoutContainer`
+(row refresh), `src/messages/layouts/MessageLayoutElement.cpp`
+(shared sampling), `src/messages/MessageElement.hpp` (bit 54),
+`src/messages/MessageBuilder.cpp` (Twitch and picker preview),
+`src/widgets/helper/PinnedMessageBanner.cpp`, the General and Satorino
+settings pages, WindowManager, Application and its EmptyApplication mock.
+Keep the independent provider under `src/providers/cyextv/` registered
+in CMake alongside the existing Cyex Deck code.
+
 ## Stage G batch 24
 
 Satorino's public badge feed supplies one active badge per Twitch ID.
@@ -1455,3 +1489,53 @@ still requires a successful verification before uploading the image.
 Bash syntax and five simulated cases passed, including recovery,
 retry exhaustion, and immediate failure on a checksum error.
 A macOS runner build and real DMG verification are **NOT RUN**.
+
+## Manual reload results
+
+Settings → Satorino → Appearance → Show one message when reloading emotes and
+badges defaults on (/satorino/emotes/oneReloadMessage). The split hotkey and
+header menu group only the work they normally start. An empty provider or
+a channel with no emotes counts as a successful response. Failed or cancelled
+lookups replace the summary with the affected provider names. A skipped action
+with no work is silent. Turn this off for the original individual messages.
+
+Sync hot files include Split and SplitHeader, TwitchChannel, TwitchAccount,
+TwitchBadges, the BTTV, FFZ and 7TV loaders, Homies, Folhinha, Moltorino and
+Satorino badge refreshes. Preserve the SatorinoReload tickets through retries,
+pagination and feed fallback. Automatic updates do not open a reload scope.
+
+## Open-channel live notifications
+
+Settings → Satorino → Live notifications → Notify for all open channels
+(/satorino/live/allOpen, off by default) adds open Twitch splits to the
+manual list. It never writes the extra channels into Selected Channels.
+The first successful observation establishes a silent baseline. Duplicate
+views count once, and closing the last view removes an open-only watcher.
+A manual selection keeps working after the last split closes.
+
+Sync hot files include SplitContainer and Split (membership), both
+NotificationController sources, SatorinoLiveNotifications, SatorinoLive
+and SatorinoLivePage. Keep membership separate from the actual Twitch
+poll lists. Initial alerts for watched channels are suppressed in the
+stock desktop fallback too. The live feed itself is still populated.
+
+## Discord events
+
+Settings → Satorino → Live notifications keeps the existing webhook master
+switch. Go-live starts enabled under that switch. Title change and offline
+start disabled and are Discord-only. Go-live and test reuse the old optional
+Discord user ID field. Each event accepts a single numeric user ID, user or
+role mention, explicit @here or @everyone, or a blank field for no ping.
+Only a configured ping can resolve. Backup export excludes these fields.
+
+A changed title must stay quiet for 60 seconds after the last observed
+edit. A return to the original title, a stream replacement or going
+offline cancels a pending edit. Duration uses the last known stream start
+and the offline poll time. Short edits or streams between polls can be
+missed. No additional Twitch requests are made.
+
+All events and the test use one 16-item asynchronous queue, at least
+500 ms apart, with up to two retries for transient failures. A 429 pauses
+the whole queue even after a drop. Sync hot files include SatorinoLive,
+SatorinoLiveNotifications, SatorinoLivePage, Settings and SettingsTransfer.
+Preserve sensitive requests, restricted mentions and backup exclusions.

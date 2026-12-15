@@ -972,6 +972,7 @@ bool isTransferableSettingPath(const QString &path)
         u"/misc/currentversion",
         u"/leafyrino/lastseenbuild",
         // satorino: Discord webhook URLs contain the authentication token.
+        u"/satorino/live/discord",  // satorino: event switches and ping targets
         u"/satorino/live/discordwebhook",
         u"/satorino/live/discorduserid",
         u"/satorino/live/discordenabled",

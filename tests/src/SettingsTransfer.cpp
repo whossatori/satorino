@@ -110,6 +110,8 @@ TEST(SettingsTransfer, TransferablePaths)
         "/satorino/live/discordWebhook",
         "/satorino/live/discordUserId",
         "/satorino/live/discordEnabled",
+        "/satorino/live/discord/titlePing",  // satorino: private ping fields
+        "/satorino/live/discord/offlinePing",
         "/satorino/updates/automatic",
              "/accounts/uid123/oauthToken",
              "/kickAccounts/current",

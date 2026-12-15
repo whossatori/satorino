@@ -50,6 +50,13 @@ void SatorinoPage::addLiveStatus(GeneralPageView &layout)
         ->addTo(layout);
 
     layout.addSubtitle("Live notifications");
+    // satorino: the manual list always remains active.
+    SettingWidget::checkbox("Notify for all open channels",
+                            getSettings()->satorinoLiveAllOpen)
+        ->setTooltip("Include Twitch channels in every open tab and window, "
+                     "in addition to the selected channels below. The first "
+                     "status is silent.")
+        ->addTo(layout);
     layout.addDescription("Shared with Notifications -> Selected Channels.");
     auto *watch = new EditableModelView(
         getApp()->getNotifications()->createModel(nullptr, Platform::Twitch));
@@ -78,9 +85,18 @@ void SatorinoPage::addLiveStatus(GeneralPageView &layout)
     SettingWidget::checkbox("Enable Discord webhook",
                             getSettings()->satorinoLiveDiscordEnabled)
         ->setTooltip(
-            "Sign in to Twitch and leave Satorino running. Discord alerts "
-            "start after a watched streamer has been seen offline.")
+            "Sign in to Twitch and leave Satorino running. The first "
+            "status establishes a silent baseline for every event.")
         ->addKeywords({"live status", "Discord", "webhook"})
+        ->addTo(layout);
+
+    // satorino: event switches are independent of the master and desktop.
+    SettingWidget::checkbox("Discord: went live", getSettings()->satorinoDiscordGoLive)
+        ->addTo(layout);
+    SettingWidget::checkbox("Discord: title changed", getSettings()->satorinoDiscordTitle)
+        ->setTooltip("Send the last title after a minute without changes.")
+        ->addTo(layout);
+    SettingWidget::checkbox("Discord: went offline", getSettings()->satorinoDiscordOffline)
         ->addTo(layout);
 
     auto *group = new QWidget;
@@ -106,34 +122,41 @@ void SatorinoPage::addLiveStatus(GeneralPageView &layout)
                      });
     box->addWidget(show);
 
-    auto *userId = new QLineEdit;
-    userId->setPlaceholderText("Optional");
-    userId->setInputMethodHints(Qt::ImhDigitsOnly);
-    userId->setToolTip("Paste your numeric Discord user ID. Live alerts and "
-                       "the test message will ping this user.");
-    getSettings()->satorinoLiveDiscordUserId.connect(
-        [userId](const QString &value) {
-            if (userId->text() != value)
-                userId->setText(value);
-        },
-        this->managedConnections_);
+    const auto pingField = [this](auto &setting) {
+        auto *field = new QLineEdit;
+        field->setPlaceholderText("Optional");
+        field->setToolTip("One Discord user ID, <@ID>, <@&ID>, @here or @everyone. "
+                          "Leave empty for no ping.");
+        setting.connect([field](const QString &value) {
+            if (field->text() != value)
+            {
+                field->setText(value);
+            }
+        }, this->managedConnections_);
+        return field;
+    };
+    auto *live = pingField(getSettings()->satorinoLiveDiscordUserId);
+    auto *title = pingField(getSettings()->satorinoDiscordTitlePing);
+    auto *offline = pingField(getSettings()->satorinoDiscordOfflinePing);
 
     auto *fields = new QGridLayout;
-    auto *endpointLabel = new QLabel("Discord webhook URL");
-    auto *userIdLabel = new QLabel("Discord User ID");
-    endpointLabel->setBuddy(endpoint);
-    userIdLabel->setBuddy(userId);
-    fields->addWidget(endpointLabel, 0, 0);
-    fields->addWidget(userIdLabel, 0, 1);
-    fields->addWidget(endpoint, 1, 0);
-    fields->addWidget(userId, 1, 1);
-    fields->setColumnStretch(0, 1);
-    fields->setColumnStretch(1, 1);
+    const auto addField = [fields](int row, int column, const QString &text,
+                                   QLineEdit *field) {
+        auto *label = new QLabel(text);
+        label->setBuddy(field);
+        fields->addWidget(label, row, column);
+        fields->addWidget(field, row + 1, column);
+        fields->setColumnStretch(column, 1);
+    };
+    addField(0, 0, "Discord webhook URL", endpoint);
+    addField(0, 1, "Go-live and test ping", live);
+    addField(2, 0, "Title change ping", title);
+    addField(2, 1, "Offline ping", offline);
     box->addLayout(fields);
 
     auto *status = new QLabel;
     status->setWordWrap(true);
-    auto save = [endpoint, userId, status] {
+    auto save = [endpoint, live, title, offline, status] {
         const auto value = endpoint->text().trimmed();
         if (!value.isEmpty() && !satorino::discordWebhookValid(value))
         {
@@ -141,24 +164,28 @@ void SatorinoPage::addLiveStatus(GeneralPageView &layout)
                             "webhook endpoint.");
             return false;
         }
-        const auto id = userId->text().trimmed();
-        if (!id.isEmpty() && !satorino::discordUserIdValid(id))
+        for (auto *field : {live, title, offline})
         {
-            status->setText(
-                "Enter a numeric Discord user ID or leave it blank.");
-            return false;
+            if (!satorino::discordPingValid(field->text()))
+            {
+                status->setText("Use one user ID, <@ID>, <@&ID>, @here or "
+                                "@everyone per ping, or leave it empty.");
+                return false;
+            }
         }
         getSettings()->satorinoLiveDiscordUrl.setValue(value);
-        getSettings()->satorinoLiveDiscordUserId.setValue(id);
+        getSettings()->satorinoLiveDiscordUserId.setValue(live->text().trimmed());
+        getSettings()->satorinoDiscordTitlePing.setValue(title->text().trimmed());
+        getSettings()->satorinoDiscordOfflinePing.setValue(offline->text().trimmed());
         status->clear();
         return true;
     };
-    QObject::connect(endpoint, &QLineEdit::editingFinished, this, [save] {
-        save();
-    });
-    QObject::connect(userId, &QLineEdit::editingFinished, this, [save] {
-        save();
-    });
+    for (auto *field : {endpoint, live, title, offline})
+    {
+        QObject::connect(field, &QLineEdit::editingFinished, this, [save] {
+            save();
+        });
+    }
     auto *test = new QPushButton("Send test message");
     box->addWidget(test, 0, Qt::AlignHCenter);
     box->addWidget(status);

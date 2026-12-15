@@ -2,6 +2,8 @@
 
 #include "messages/Emote.hpp"
 
+#include "util/SatorinoReload.hpp"  // satorino: manual reload completion
+
 #include <QByteArray>
 #include <QDateTime>
 #include <QObject>
@@ -32,7 +34,9 @@ public:
     std::vector<MoltorinoSupporterBadge> getBadges(const QString &userId) const;
 
 private:
-    void refreshInternal(bool force, std::optional<int> minimumVersion);
+    void refreshInternal(bool force, std::optional<int> minimumVersion,
+                         std::vector<satorino::ReloadTicket> tickets = {});
+    std::vector<satorino::ReloadTicket> pendingTickets_;
     void finishRequest();
     void loadCache();
     void saveCache(const QByteArray &payload) const;

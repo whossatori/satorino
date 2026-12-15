@@ -1244,6 +1244,9 @@ void GeneralPage::initLayout(GeneralPageView &layout)
     SettingWidget::checkbox("Cyex", s.showBadgesCyex)
         ->setTooltip("Badges from Cyex Deck on Twitch")
         ->addTo(layout);
+    SettingWidget::checkbox("cyex.tv", s.showBadgesCyexTv)
+        ->setTooltip("Look up Twitch user IDs in batches for cyex.tv badges.")
+        ->addTo(layout);
     SettingWidget::checkbox("Satorino", s.showBadgesSatorino)
         ->setTooltip(
             "Owner, founder, and supporter badges from satorino.satos.cc")

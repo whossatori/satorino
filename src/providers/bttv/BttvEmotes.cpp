@@ -4,6 +4,8 @@
 
 #include "providers/bttv/BttvEmotes.hpp"
 
+#include "util/SatorinoReload.hpp"  // satorino: manual reload completion
+
 #include "common/network/NetworkRequest.hpp"
 #include "common/network/NetworkResult.hpp"
 #include "common/network/RetryingGet.hpp"
@@ -363,17 +365,22 @@ void BttvEmotes::loadChannel(std::weak_ptr<Channel> channel,
                              std::function<void(EmoteMap &&)> callback,
                              bool manualRefresh, bool cacheHit)
 {
+    const auto ticket = satorino::ReloadScope::track("BetterTTV");
     network::fetchWithBackoff(
         QString(bttvChannelEmoteApiUrl) + channelId,
         [callback = std::move(callback), channel, channelId, channelDisplayName,
-         manualRefresh](auto result) {
+         manualRefresh, ticket](auto result) {
             auto emotes =
                 parseChannelEmotes(result.parseJson(), channelDisplayName);
             bool hasEmotes = !emotes.empty();
             writeProviderEmotesCache(channelId, "betterttv", result.getData());
             callback(std::move(emotes));
 
-            if (auto shared = channel.lock(); manualRefresh)
+            if (ticket && !result.parseJson().isEmpty())
+            {
+                ticket->succeed();
+            }
+            if (auto shared = channel.lock(); manualRefresh && !ticket)
             {
                 if (hasEmotes)
                 {
@@ -386,7 +393,12 @@ void BttvEmotes::loadChannel(std::weak_ptr<Channel> channel,
                 }
             }
         },
-        [channelId, channel, manualRefresh, cacheHit](auto result) {
+        [channelId, channel, manualRefresh, cacheHit, ticket](auto result) {
+            if (ticket)
+            {
+                ticket->emoteError(result.status());
+                return;
+            }
             auto shared = channel.lock();
             if (!shared)
             {

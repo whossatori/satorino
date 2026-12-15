@@ -8,7 +8,9 @@
 #include "common/Common.hpp"
 #include "common/QLogging.hpp"
 #include "common/WindowDescriptors.hpp"
+#include "controllers/notifications/NotificationController.hpp"  // satorino: open splits
 #include "debug/AssertInGuiThread.hpp"
+#include "util/MultiChannel.hpp"
 #include "providers/twitch/TwitchChannel.hpp"
 #include "singletons/Fonts.hpp"
 #include "singletons/Theme.hpp"
@@ -232,6 +234,33 @@ void SplitContainer::addSplit(Split *split, bool focus)
 
     auto &&conns = this->connectionsPerSplit_[split];
 
+    // satorino: only attached splits count, including background tabs.
+    // Inspect existing channel objects without joining or retaining them.
+    const auto syncOpen = [split] {
+        QStringList names;
+        const auto add = [&](const ChannelPtr &channel) {
+            if (const auto *twitch = dynamic_cast<TwitchChannel *>(channel.get()))
+            {
+                names.append(twitch->getName());
+            }
+        };
+        const auto channel = split->getChannel();
+        if (const auto *multi = dynamic_cast<MultiChannel *>(channel.get()))
+        {
+            for (const auto &child : multi->channels())
+            {
+                add(child.channel);
+            }
+        }
+        else
+        {
+            add(channel);
+        }
+        getApp()->getNotifications()->setSatorinoSplit(split, names);
+    };
+    syncOpen();
+    conns.managedConnect(split->channelChanged, syncOpen);
+
     conns.managedConnect(split->getChannelView().tabHighlightRequested,
                          [this, split](const TabHighlight &highlight) {
                              if (this->tab_ != nullptr)
@@ -365,6 +394,8 @@ SplitContainer::Position SplitContainer::releaseSplit(Split *split)
 
     this->refreshTab();
 
+    // satorino: a detached split is no longer a notification source.
+    getApp()->getNotifications()->setSatorinoSplit(split, {});
     this->connectionsPerSplit_.erase(this->connectionsPerSplit_.find(split));
 
     return position;

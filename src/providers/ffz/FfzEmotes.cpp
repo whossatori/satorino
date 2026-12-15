@@ -4,6 +4,8 @@
 
 #include "providers/ffz/FfzEmotes.hpp"
 
+#include "util/SatorinoReload.hpp"  // satorino: manual reload completion
+
 #include "common/network/NetworkRequest.hpp"
 #include "common/network/NetworkResult.hpp"
 #include "common/network/RetryingGet.hpp"
@@ -331,13 +333,14 @@ void FfzEmotes::loadChannel(
 {
     qCDebug(LOG) << "Reload FFZ Channel Emotes for channel" << channelID;
 
+    const auto ticket = satorino::ReloadScope::track("FrankerFaceZ");
     network::fetchWithBackoff(
         "https://api.frankerfacez.com/v1/room/id/" + channelID,
         [emoteCallback = std::move(emoteCallback),
          modBadgeCallback = std::move(modBadgeCallback),
          vipBadgeCallback = std::move(vipBadgeCallback),
          channelBadgesCallback = std::move(channelBadgesCallback), channel,
-         channelID, manualRefresh](const auto &result) {
+         channelID, manualRefresh, ticket](const auto &result) {
             writeProviderEmotesCache(channelID, "frankerfacez",
                                      result.getData());
             const auto json = result.parseJson();
@@ -356,7 +359,11 @@ void FfzEmotes::loadChannel(
             modBadgeCallback(std::move(modBadge));
             vipBadgeCallback(std::move(vipBadge));
             channelBadgesCallback(std::move(channelBadges));
-            if (auto shared = channel.lock(); manualRefresh)
+            if (ticket && !result.parseJson().isEmpty())
+            {
+                ticket->succeed();
+            }
+            if (auto shared = channel.lock(); manualRefresh && !ticket)
             {
                 if (hasEmotes)
                 {
@@ -369,7 +376,12 @@ void FfzEmotes::loadChannel(
                 }
             }
         },
-        [channelID, channel, manualRefresh, cacheHit](const auto &result) {
+        [channelID, channel, manualRefresh, cacheHit, ticket](const auto &result) {
+            if (ticket)
+            {
+                ticket->emoteError(result.status());
+                return;
+            }
             auto shared = channel.lock();
             if (!shared)
             {

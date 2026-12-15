@@ -74,6 +74,14 @@ void SatorinoPage::initLayout(GeneralPageView &layout)
                      "wheel.")
         ->addTo(layout);
     layout.addTitle("Appearance");
+    // satorino: scoped to the initiating split.
+    SettingWidget::checkbox("Show one message when reloading emotes and badges",
+                            getSettings()->satorinoOneReloadMessage)
+        ->addTo(layout);
+    SettingWidget::checkbox("Show cyex.tv badges", getSettings()->showBadgesCyexTv)
+        ->setTooltip("Sends Twitch user IDs to cyex.tv in batches to look up "
+                     "badges. Separate from Cyex Deck.")
+        ->addTo(layout);
     SettingWidget::checkbox("Animated title paint",
                             getSettings()->satorinoAnimatedTitlePaint)
         ->setTooltip("Fill the main window title with the animated satorino "
