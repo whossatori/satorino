@@ -839,6 +839,8 @@ set(SOURCE_FILES
         util/SelfCheck.hpp
         util/SettingsTransfer.cpp
         util/SettingsTransfer.hpp
+        util/SeventvCdn.cpp
+        util/SeventvCdn.hpp
         util/SharedPtrElementLess.hpp
         util/SignalListener.hpp
         util/StreamLink.cpp
