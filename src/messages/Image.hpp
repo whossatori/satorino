@@ -117,6 +117,8 @@ public:
     void load() const;
     // satorino: retry an existing image after a manual badge refresh.
     void retryIfFailed();
+    // Re-arm only failed downloads, without starting a whole set at once.
+    void retryOnNextLoad();
     qreal scale() const;
     bool isEmpty() const;
     int width() const;
@@ -149,6 +151,7 @@ private:
     std::atomic_bool empty_{false};
 
     bool shouldLoad_{false};
+    bool bypassCacheOnce_{false};
 
     /// Size this image should take when loaded (in both dimensions).
     ///

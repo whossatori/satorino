@@ -1302,15 +1302,21 @@ void TwitchChannel::refreshSevenTVChannelEmotes(bool manualRefresh)
         return;
     }
 
-    bool cacheHit = readProviderEmotesCache(
-        this->roomId(), "seventv", [this](auto jsonDoc) {
-            const auto json = jsonDoc.object();
-            const auto emoteSet = json["emote_set"].toObject();
-            const auto parsedEmotes = emoteSet["emotes"].toArray();
-            auto emoteMap = seventv::detail::parseEmotes(
-                parsedEmotes, SeventvEmoteSetKind::Channel);
-            this->setSeventvEmotes(std::make_shared<const EmoteMap>(emoteMap));
-        });
+    const bool keepLiveSet =
+        manualRefresh &&
+        SeventvEmotes::prepareChannelRefresh(*this->seventvEmotes());
+    bool cacheHit = keepLiveSet ||
+                    readProviderEmotesCache(
+                        this->roomId(), "seventv", [this](auto jsonDoc) {
+                            const auto json = jsonDoc.object();
+                            const auto emoteSet = json["emote_set"].toObject();
+                            const auto parsedEmotes =
+                                emoteSet["emotes"].toArray();
+                            auto emoteMap = seventv::detail::parseEmotes(
+                                parsedEmotes, SeventvEmoteSetKind::Channel);
+                            this->setSeventvEmotes(
+                                std::make_shared<const EmoteMap>(emoteMap));
+                        });
 
     SeventvEmotes::loadChannelEmotes(
         this->weak_from_this(), this->roomId(),

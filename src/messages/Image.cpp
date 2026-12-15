@@ -656,10 +656,21 @@ void Image::load() const
     {
         Image *this2 = const_cast<Image *>(this);
         this2->shouldLoad_ = false;
-        this2->actuallyLoad();
+        this2->actuallyLoad(!std::exchange(this2->bypassCacheOnce_, false));
 #ifndef DISABLE_IMAGE_EXPIRATION_POOL
         ImageExpirationPool::instance().addImagePtr(this2->shared_from_this());
 #endif
+    }
+}
+
+void Image::retryOnNextLoad()
+{
+    assertInGuiThread();
+    if (this->empty_ && !this->url_.string.isEmpty() &&
+        this->empty_.exchange(false))
+    {
+        this->shouldLoad_ = true;
+        this->bypassCacheOnce_ = true;
     }
 }
 

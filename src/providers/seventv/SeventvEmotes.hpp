@@ -103,6 +103,8 @@ public:
     std::shared_ptr<const EmoteMap> globalEmotes() const;
     std::optional<EmotePtr> globalEmote(EmoteNameView name) const;
     void loadGlobalEmotes();
+
+    static bool prepareChannelRefresh(const EmoteMap &current);
     void setGlobalEmotes(std::shared_ptr<const EmoteMap> emotes);
     static void loadChannelEmotes(
         const std::weak_ptr<Channel> &channel, const QString &channelId,

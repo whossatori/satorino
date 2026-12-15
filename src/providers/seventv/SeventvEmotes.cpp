@@ -27,6 +27,7 @@
 #include <QJsonObject>
 #include <QNetworkReply>
 #include <QScopeGuard>
+#include <QStringBuilder>
 #include <QStringView>
 #include <QThread>
 #include <QTimer>
@@ -172,7 +173,9 @@ CreateEmoteResult createEmote(const QJsonObject &activeEmote,
         .tags = tags,
     });
 
-    return {emote, emoteId, emoteName, !emote.images.getImage1()->isEmpty()};
+    // A shared image can be empty after a failed download despite valid metadata.
+    return {emote, emoteId, emoteName,
+            !emote.images.getImage1()->url().string.isEmpty()};
 }
 
 bool checkEmoteVisibility(const QJsonObject &emoteData,
@@ -350,6 +353,20 @@ void SeventvEmotes::loadGlobalEmotes()
 void SeventvEmotes::setGlobalEmotes(std::shared_ptr<const EmoteMap> emotes)
 {
     this->global_.set(std::move(emotes));
+}
+
+bool SeventvEmotes::prepareChannelRefresh(const EmoteMap &current)
+{
+    // Keep the live set (including websocket changes) until the API succeeds.
+    // A timeout must not replace it with an older on-disk snapshot.
+    for (const auto &[name, emote] : current)
+    {
+        const auto &images = emote->images;
+        images.getImage1()->retryOnNextLoad();
+        images.getImage2()->retryOnNextLoad();
+        images.getImage3()->retryOnNextLoad();
+    }
+    return !current.empty();
 }
 
 void SeventvEmotes::loadChannelEmotes(
