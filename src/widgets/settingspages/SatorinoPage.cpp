@@ -8,6 +8,7 @@
 #include "singletons/Settings.hpp"
 #include "Application.hpp"  // satorino: GUI status snapshot
 #include "singletons/WindowManager.hpp"
+#include "util/SeventvCdn.hpp"
 #include "widgets/settingspages/GeneralPageView.hpp"
 #include "widgets/settingspages/SettingWidget.hpp"
 
@@ -15,6 +16,7 @@
 #include <QShowEvent>
 #include <QHideEvent>
 #include <QLabel>
+#include <QLineEdit>
 #include <QPushButton>
 #include <QColor>
 #include <QPalette>
@@ -87,6 +89,74 @@ void SatorinoPage::initLayout(GeneralPageView &layout)
         ->addKeywords({"Twitch", "follower", "emote popup", "format"})
         ->addTo(layout);
     this->addEmotePriority(layout);
+
+    layout.addTitle("7TV images");
+    {
+        auto &setting = getSettings()->satorinoSevenTVCDNUrl;
+        auto *group = new QWidget;
+        auto *column = new QVBoxLayout(group);
+        column->setContentsMargins(0, 0, 0, 0);
+        auto *row = new QHBoxLayout;
+        auto *label = new QLabel("7TV CDN URL", group);
+        auto *edit = new QLineEdit(group);
+        label->setBuddy(edit);
+        auto *reset = new QPushButton("Reset", group);
+        reset->setAutoDefault(false);
+        row->addWidget(label);
+        row->addWidget(edit, 1);
+        row->addWidget(reset);
+        column->addLayout(row);
+        group->setToolTip("HTTPS mirror: https://cdn.example.com\n"
+                          "Proxy: https://wsrv.nl/?n=-1&url={url}");
+
+        auto *error = new QLabel("Enter a valid HTTPS mirror or proxy URL with "
+                                 "one {url} placeholder.",
+                                 group);
+        error->setWordWrap(true);
+        error->hide();
+        column->addWidget(error);
+        for (const auto *text :
+             {"Leave empty to use the default 7TV CDN. Requires restart.",
+              "A custom server can see your IP address and which images you "
+              "load."})
+        {
+            auto *note = new QLabel(text, group);
+            note->setWordWrap(true);
+            column->addWidget(note);
+        }
+
+        setting.connect(
+            [edit, error](const QString &value) {
+                edit->setText(value);
+                error->setVisible(!seventv::parseCdnConfig(value));
+            },
+            this->managedConnections_);
+
+        QObject::connect(edit, &QLineEdit::editingFinished, group,
+                         [edit, error, &setting] {
+                             const auto value = edit->text();
+                             if (!seventv::parseCdnConfig(value))
+                             {
+                                 error->show();
+                                 return;
+                             }
+                             error->hide();
+                             // Freeze the old value even if no images have loaded yet.
+                             seventv::activeCdnConfig();
+                             edit->setText(value.trimmed());
+                             setting.setValue(edit->text());
+                         });
+        QObject::connect(reset, &QPushButton::clicked, group,
+                         [edit, error, &setting] {
+                             seventv::activeCdnConfig();
+                             edit->clear();
+                             error->hide();
+                             setting.setValue(QString{});
+                         });
+        layout.addWidget(group, {"7TV CDN URL", "proxy", "mirror", "images",
+                                 "emotes", "wsrv", "cache"});
+    }
+
     layout.addTitle("Chat");
     SettingWidget::dropdown("Community gift subs",
                             getSettings()->satorinoGiftSubsDisplay)
