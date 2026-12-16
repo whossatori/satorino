@@ -1578,3 +1578,19 @@ Server-side retention is independent of the client's cache.
 - After a sync, test both presets, a custom mirror, invalid input, Reset,
   restart, canonical links and combined reload messages. Verify that an
   existing custom URL survives opening and closing settings unchanged.
+
+## Emote popup image loading
+
+A popup subsection can be a single message containing thousands of cells.
+Keep both emote and emoji builders in `src/widgets/dialogs/EmotePopup.cpp`
+on PopupEmote. Measure using the expected or cached size without requesting
+images, including during scrollbar measurement. The full message backing
+pixmap has no knowledge of the scroll position. PopupImage therefore draws
+both static and animated cells in the foreground pass after checking their
+scrolled bounds against the view. Only animations contribute a dirty region.
+Keep the normal image slots, shared expiration policy and CDN resolver.
+
+After a sync check the foreground pass still runs for static images with
+animation disabled. Check the first and last rows, search, favourites, emoji,
+tier layouts, zoom and high DPI. The viewport check and regression tests
+live in EmotePopupGroups.hpp and tests/src/EmotePopupGroups.cpp.

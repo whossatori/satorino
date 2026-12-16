@@ -473,3 +473,29 @@ TEST(EmotePopupGroups, FilteringDecidesWhetherVisibleEmotesNeedTierSections)
                         return false;
                     }).empty());
 }
+
+TEST(EmotePopupGroups, ViewportLoadsPartialRowsAndSkipsHiddenRows)
+{
+    const QRectF viewport(0, 0, 300, 500);
+    const QRectF cell(4, 0, 28, 28);
+    EXPECT_FALSE(popupEmoteVisible(cell.translated(0, -28), viewport));
+    EXPECT_TRUE(popupEmoteVisible(cell.translated(0, -27.5), viewport));
+    EXPECT_TRUE(popupEmoteVisible(cell.translated(0, 499.5), viewport));
+    EXPECT_FALSE(popupEmoteVisible(cell.translated(0, 500), viewport));
+    EXPECT_FALSE(popupEmoteVisible(cell, {}));
+}
+
+TEST(EmotePopupGroups, ScrollExposesOnlyTheNextRowsOfALargeSection)
+{
+    const QRectF viewport(0, 0, 300, 300);
+    for (int first : {0, 1200, 4900})
+    {
+        int visible = 0;
+        for (int i = 0; i < 5000; ++i)
+        {
+            const QRectF rect(i % 10 * 30, (i / 10 - first / 10) * 30, 28, 28);
+            visible += popupEmoteVisible(rect, viewport);
+        }
+        EXPECT_EQ(visible, 100);
+    }
+}

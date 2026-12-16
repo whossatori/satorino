@@ -12,6 +12,9 @@
 #include "controllers/hotkeys/HotkeyController.hpp"
 #include "debug/Benchmark.hpp"
 #include "messages/Emote.hpp"
+#include "messages/Image.hpp"
+#include "messages/layouts/MessageLayoutContainer.hpp"
+#include "messages/layouts/MessageLayoutContext.hpp"
 #include "messages/layouts/MessageLayoutElement.hpp"
 #include "messages/Message.hpp"
 #include "messages/MessageBuilder.hpp"
@@ -38,6 +41,7 @@
 
 #include <QAbstractButton>
 #include <QHBoxLayout>
+#include <QPainter>
 #include <QRegularExpression>
 #include <QRegularExpressionValidator>
 #include <QString>
@@ -125,6 +129,82 @@ auto makeTitleMessage(const QString &title)
     return builder.release();
 }
 
+// satorino: A whole section can be one tall message. Its backing pixmap
+// has no viewport, so defer even static images to the foreground pass.
+class PopupImage final : public ImageLayoutElement
+{
+public:
+    PopupImage(EmoteElement &creator, const ImagePtr &image, QSizeF size,
+               float scale)
+        : ImageLayoutElement(creator, image, size)
+        , emote_(creator.getEmote())
+        , scale_(scale)
+    {
+    }
+
+    void paint(QPainter &, const MessageColors &) override
+    {
+    }
+
+    QRegion paintAnimated(QPainter &painter, qreal yOffset) override
+    {
+        const auto rect = this->getRect().translated(0, yOffset);
+        if (!satorino::popupEmoteVisible(rect, painter.window()))
+        {
+            return {};
+        }
+
+        // Request the preferred scale only now. Keep any loaded fallback
+        // visible while it downloads, just like an ordinary emote.
+        const auto &image =
+            this->emote_->images.getImageOrLoaded(this->scale_);
+        auto pixmap = image->pixmapOrLoad();
+        if (!pixmap)
+        {
+            return {};
+        }
+        const bool animated = image->animated();
+        painter.save();
+        if (!animated)
+        {
+            painter.setRenderHint(QPainter::SmoothPixmapTransform);
+        }
+        painter.drawPixmap(rect, *pixmap, QRectF());
+        painter.restore();
+        return animated ? QRegion(rect.toAlignedRect()) : QRegion{};
+    }
+
+private:
+    EmotePtr emote_;
+    float scale_;
+};
+
+class PopupEmote final : public EmoteElement
+{
+public:
+    using EmoteElement::EmoteElement;
+
+    void addToContainer(MessageLayoutContainer &container,
+                        const MessageLayoutContext &ctx) override
+    {
+        if (ctx.flags.hasNone(this->getFlags()))
+        {
+            return;
+        }
+        const auto scale = container.getImageScale();
+        const auto &image =
+            this->getEmote()->images.getImageOrLoadedNoLoad(scale);
+        if (!ctx.flags.has(MessageElementFlag::EmoteImage) || image->isEmpty())
+        {
+            EmoteElement::addToContainer(container, ctx);
+            return;
+        }
+        auto size = image->size() * container.getEmoteScale() *
+                    getSettings()->emoteScale.getValue();
+        container.addElement(new PopupImage(*this, image, size, scale));
+    }
+};
+
 auto makeEmoteMessageSorted(const std::vector<EmotePtr> &emotes,
                             const QString &emptyText = {})
 {
@@ -142,7 +222,7 @@ auto makeEmoteMessageSorted(const std::vector<EmotePtr> &emotes,
     for (const auto &emote : emotes)
     {
         builder
-            .emplace<EmoteElement>(
+            .emplace<PopupEmote>(
                 emote, MessageElementFlags{MessageElementFlag::AlwaysShow,
                                            MessageElementFlag::Emote})
             ->setLink(Link(Link::InsertText, emote->name.string));
@@ -188,7 +268,7 @@ auto makeEmojiMessage(const std::vector<EmojiPtr> &emojiMap,
     for (const auto &value : emojiMap)
     {
         builder
-            .emplace<EmoteElement>(
+            .emplace<PopupEmote>(
                 value->emote,
                 MessageElementFlags{MessageElementFlag::AlwaysShow,
                                     MessageElementFlag::EmojiAll})

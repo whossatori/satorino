@@ -13,3 +13,5 @@
 **Title change** is a change within the same live stream that remains different from the original title after a minute without further observed edits.
 
 **Offline transition** is the first successful offline observation following a live one. A failed poll gives no observation.
+
+**Visible popup emote** is an emote whose cell is at least partially inside the current view. A visible section can contain many emotes outside that view.

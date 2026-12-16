@@ -5,6 +5,7 @@
 #pragma once
 
 #include <QJsonArray>
+#include <QRectF>
 #include <QString>
 #include <QStringView>
 
@@ -17,6 +18,12 @@
 #include <vector>
 
 namespace chatterino::satorino {
+
+// satorino: use logical coordinates after scrolling, including partial rows.
+inline bool popupEmoteVisible(const QRectF &rect, const QRectF &viewport)
+{
+    return rect.intersects(viewport);
+}
 
 // satorino: one production order/classifier shared with the popup regression tests.
 const std::array<QString, 2> &sevenTvPopupEmoteLabels();
