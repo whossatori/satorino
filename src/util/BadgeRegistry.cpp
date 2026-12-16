@@ -65,18 +65,35 @@ void BadgeRegistry::assignBadgeToUsers(
     const std::unique_lock lock(this->mutex_);
 
     const auto badgeIt = this->knownBadges_.find(badgeID);
-    if (badgeIt == this->knownBadges_.end())
-    {
-        return;
-    }
+    // satorino: only channel entitlements can arrive before the badge.
+    const bool known = badgeIt != this->knownBadges_.end();
+    const auto now = known ? 0 : seventv::loadTimeMs();
     for (const auto &user : users)
     {
         std::visit(variant::Overloaded{
                        [&](const seventv::eventapi::TwitchUser &u) {
-                           this->badgeMap_[u.id] = badgeIt->second;
+                           this->pendingTwitch_.record(u.id, badgeID, known, now);
+                           if (known)
+                           {
+                               auto &slot = this->badgeMap_[u.id];
+                               if (slot != badgeIt->second)
+                               {
+                                   slot = badgeIt->second;
+                                   this->badgeAssigned();
+                               }
+                           }
                        },
                        [&](const seventv::eventapi::KickUser &u) {
-                           this->kickBadgeMap_[u.id] = badgeIt->second;
+                           this->pendingKick_.record(u.id, badgeID, known, now);
+                           if (known)
+                           {
+                               auto &slot = this->kickBadgeMap_[u.id];
+                               if (slot != badgeIt->second)
+                               {
+                                   slot = badgeIt->second;
+                                   this->badgeAssigned();
+                               }
+                           }
                        },
                    },
                    user);
@@ -100,9 +117,11 @@ void BadgeRegistry::clearBadgeFromUsers(
     {
         std::visit(variant::Overloaded{
                        [&](const seventv::eventapi::TwitchUser &u) {
+                           this->pendingTwitch_.cancel(u.id, badgeID);
                            clearIfEquals(this->badgeMap_, u.id, badgeID);
                        },
                        [&](const seventv::eventapi::KickUser &u) {
+                           this->pendingKick_.cancel(u.id, badgeID);
                            clearIfEquals(this->kickBadgeMap_, u.id, badgeID);
                        },
                    },
@@ -127,8 +146,22 @@ QString BadgeRegistry::registerBadge(const QJsonObject &badgeJson)
         return badgeID;
     }
 
-    this->knownBadges_[badgeID] = std::move(emote);
+    this->knownBadges_[badgeID] = emote;
+    this->pendingTwitch_.resolve(badgeID, [&](const QString &user) {
+        this->badgeMap_[user] = emote;
+        this->badgeAssigned();
+    });
+    this->pendingKick_.resolve(badgeID, [&](uint64_t user) {
+        this->kickBadgeMap_[user] = emote;
+        this->badgeAssigned();
+    });
     return badgeID;
+}
+
+int BadgeRegistry::overdue(qint64 now) const
+{
+    std::shared_lock lock(this->mutex_);
+    return this->pendingTwitch_.overdue(now) + this->pendingKick_.overdue(now);
 }
 
 }  // namespace chatterino

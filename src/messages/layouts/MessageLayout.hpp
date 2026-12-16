@@ -112,7 +112,10 @@ private:
     const MessagePtr message_;
     // satorino: declared before container so the prefix outlives its layout elements.
     std::unique_ptr<MessageElement> localFlagMark_;
+    std::unique_ptr<MessageElement> lateSevenTV_;  // satorino: late grant
     std::unique_ptr<MessageLayoutContainer> container_;
+    // satorino: layout owns the late element just like the local prefix.
+    unsigned sevenTVRevision_ = 0;
     std::shared_ptr<const cyextv::Pending> pendingBadge_;
     std::optional<QColor> localFlagBackground_;
     std::optional<QColor>

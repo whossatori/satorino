@@ -17,11 +17,22 @@
 #include "providers/kick/KickChannel.hpp"
 #include "providers/seventv/eventapi/Dispatch.hpp"
 #include "providers/seventv/SeventvAPI.hpp"
+#include "providers/seventv/SeventvBadges.hpp"
+#include "providers/seventv/SeventvLoad.hpp"
+#include "providers/seventv/SeventvPaints.hpp"
+#include "singletons/WindowManager.hpp"
+#include "widgets/Notebook.hpp"
+#include "widgets/splits/Split.hpp"
+#include "widgets/splits/SplitContainer.hpp"
+#include "widgets/Window.hpp"
+
 #include "providers/twitch/TwitchChannel.hpp"
 #include "singletons/Settings.hpp"
 #include "util/Helpers.hpp"
 
+#include <QCoreApplication>
 #include <QImageReader>
+#include <QRandomGenerator>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -53,7 +64,6 @@ using namespace seventv::eventapi;
 // These declarations won't throw an exception.
 const QString CHANNEL_HAS_NO_EMOTES("This channel has no 7TV channel emotes.");
 const QString EMOTE_LINK_FORMAT("https://7tv.app/emotes/%1");
-constexpr int CHANNEL_EMOTE_TIMEOUT_RETRY_DELAY_MS = 2000;
 constexpr int CHANNEL_EMOTE_TIMEOUT_MAX_ATTEMPTS = 3;
 constexpr std::chrono::minutes SEVENTV_DECODED_FRAME_CACHE_LIFETIME{4};
 
@@ -225,27 +235,118 @@ EmotePtr createUpdatedEmote(const EmotePtr &oldEmote,
     return emote;
 }
 
-template <typename ChannelT, typename RetryFn, typename ErrorFn>
-void maybeRetryTimeoutRequest(const QString &channelId,
-                              const std::weak_ptr<ChannelT> &channel,
-                              const NetworkResult &result, int attempt,
-                              RetryFn &&retry, ErrorFn &&finalError)
-{
-    (void)channel;
+// satorino: Pace channel metadata only. Re-evaluate focus when a slot
+// opens, since the active tab may change during session restore.
+seventv::ChannelQueue channelQueue;
+bool wakePending = false;
 
-    if (result.error() == QNetworkReply::TimeoutError &&
-        attempt < CHANNEL_EMOTE_TIMEOUT_MAX_ATTEMPTS)
+void pumpChannels()
+{
+    if (wakePending || channelQueue.jobs.empty() ||
+        channelQueue.active >= seventv::ChannelQueue::LIMIT)
     {
-        qCWarning(chatterinoSeventv)
-            << "Timed out fetching 7TV channel emotes for" << channelId
-            << "- retrying attempt" << (attempt + 1);
-        QTimer::singleShot(CHANNEL_EMOTE_TIMEOUT_RETRY_DELAY_MS,
-                           [retry = std::forward<RetryFn>(retry)]() mutable {
-                               retry();
-                           });
         return;
     }
+    wakePending = true;
+    const auto delay = std::max<qint64>(0, channelQueue.next - seventv::loadTimeMs());
+    QTimer::singleShot(int(delay), Qt::PreciseTimer, qApp, [] {
+        wakePending = false;
+        if (!tryGetApp() || isAppAboutToQuit())
+        {
+            return;
+        }
+        auto *windows = getApp()->getWindows();
+        auto *window = windows ? windows->getLastSelectedWindow() : nullptr;
+        auto *page = window ? window->getNotebook().getSelectedPage() : nullptr;
+        auto *split = page ? page->getSelectedSplit() : nullptr;
+        const auto now = seventv::loadTimeMs();
+        if (channelQueue.ready(now))
+        {
+            channelQueue.startOne(now, split ? split->getSelectedChannel().get()
+                                             : nullptr);
+        }
+        pumpChannels();
+    });
+}
 
+void channelFinished(bool timeout)
+{
+    channelQueue.finish(timeout);
+    pumpChannels();
+}
+
+// NetworkTask can abandon both callbacks on cancellation. Return that
+// slot to the GUI queue even if the callbacks die on the network thread.
+struct ChannelSlot {
+    bool released = false;
+
+    void finish(bool timeout)
+    {
+        this->released = true;
+        channelFinished(timeout);
+    }
+
+    ~ChannelSlot()
+    {
+        if (!this->released && qApp && !isAppAboutToQuit())
+        {
+            QMetaObject::invokeMethod(qApp, [] { channelFinished(false); },
+                                      Qt::QueuedConnection);
+        }
+    }
+};
+
+void enqueueChannel(const std::weak_ptr<Channel> &channel,
+                    const std::shared_ptr<std::function<void(int)>> &attempt,
+                    int number)
+{
+    channelQueue.jobs.push_back({channel, [channel, attempt, number] {
+        if (channel.expired())
+        {
+            channelFinished(false);
+            return;
+        }
+        channelQueue.retries += number > 1;
+        (*attempt)(number);
+    }});
+    pumpChannels();
+}
+
+void startLoadDiagnostics()
+{
+    if (qEnvironmentVariableIntValue("SATORINO_7TV_DIAG") != 1)
+    {
+        return;
+    }
+    auto *timer = new QTimer(qApp);
+    QObject::connect(timer, &QTimer::timeout, timer, [] {
+        if (auto *app = tryGetApp(); app && !isAppAboutToQuit())
+        {
+            const auto now = seventv::loadTimeMs();
+            qInfo() << "[7tv-load] active" << channelQueue.active
+                    << "queued" << channelQueue.jobs.size()
+                    << "peak" << channelQueue.peak
+                    << "timeouts" << channelQueue.timeouts
+                    << "retries" << channelQueue.retries
+                    << "paints_waiting_10s" << app->getSeventvPaints()->overdue(now)
+                    << "badges_waiting_10s" << app->getSeventvBadges()->overdue(now);
+        }
+    });
+    timer->start(10000);
+}
+
+template <typename RetryFn, typename ErrorFn>
+void maybeRetryTimeoutRequest(const NetworkResult &result, int attempt,
+                              RetryFn &&retry, ErrorFn &&finalError)
+{
+    const bool timeout = result.error() == QNetworkReply::TimeoutError;
+    if (timeout && attempt < CHANNEL_EMOTE_TIMEOUT_MAX_ATTEMPTS)
+    {
+        const auto delay = seventv::retryDelay(
+            attempt, QRandomGenerator::global()->bounded(501));
+        QTimer::singleShot(delay, qApp, std::forward<RetryFn>(retry));
+        return;
+    }
     finalError();
 }
 
@@ -291,6 +392,7 @@ EmoteMap seventv::detail::parseEmotes(const QJsonArray &emoteSetEmotes,
 SeventvEmotes::SeventvEmotes()
     : global_(std::make_shared<EmoteMap>())
 {
+    startLoadDiagnostics();
     getSettings()->enableSevenTVGlobalEmotes.connect(
         [this] {
             this->loadGlobalEmotes();
@@ -357,6 +459,7 @@ void SeventvEmotes::setGlobalEmotes(std::shared_ptr<const EmoteMap> emotes)
 
 bool SeventvEmotes::prepareChannelRefresh(const EmoteMap &current)
 {
+    Image::rearmFailedCosmetics();  // satorino: manual channel refresh
     // Keep the live set (including websocket changes) until the API succeeds.
     // A timeout must not replace it with an older on-disk snapshot.
     for (const auto &[name, emote] : current)
@@ -375,18 +478,21 @@ void SeventvEmotes::loadChannelEmotes(
     bool cacheHit)
 {
     const auto ticket = satorino::ReloadScope::track("7TV");
-    auto loadAttempt = std::make_shared<std::function<void(int)>>();
-    *loadAttempt = [channel, channelId, callback = std::move(callback),
+    auto initialAttempt = std::make_shared<std::function<void(int)>>();
+    *initialAttempt = [channel, channelId, callback = std::move(callback),
                     manualRefresh, cacheHit, ticket,
-                    loadAttempt](int attempt) mutable -> void {
+                    weakAttempt = std::weak_ptr(initialAttempt)](int attempt) mutable -> void {
+        auto loadAttempt = weakAttempt.lock();
+        auto slot = std::make_shared<ChannelSlot>();
         qCDebug(chatterinoSeventv)
             << "Reloading 7TV Channel Emotes" << channelId << manualRefresh
             << "attempt" << attempt;
 
         getApp()->getSeventvAPI()->getUserByTwitchID(
             channelId,
-            [callback, channel, channelId, manualRefresh, ticket, loadAttempt](
+            [callback, channel, channelId, manualRefresh, ticket, loadAttempt, slot](
                 const auto &json, const auto &raw) {
+                slot->finish(false);
                 auto cleanup = qScopeGuard([loadAttempt] {
                     *loadAttempt = {};
                 });
@@ -452,9 +558,10 @@ void SeventvEmotes::loadChannelEmotes(
                 }
             },
             [channelId, channel, manualRefresh, cacheHit, ticket, attempt,
-             loadAttempt](const auto &result) mutable {
+             loadAttempt, slot](const auto &result) mutable {
+                slot->finish(result.error() == QNetworkReply::TimeoutError);
                 maybeRetryTimeoutRequest(
-                    channelId, channel, result, attempt,
+                    result, attempt,
                     [channel, loadAttempt, attempt]() mutable {
                         if (channel.expired())
                         {
@@ -463,7 +570,7 @@ void SeventvEmotes::loadChannelEmotes(
                         }
                         if (*loadAttempt)
                         {
-                            (*loadAttempt)(attempt + 1);
+                            enqueueChannel(channel, loadAttempt, attempt + 1);
                         }
                     },
                     [channelId, channel, manualRefresh, cacheHit, ticket, result,
@@ -511,7 +618,7 @@ void SeventvEmotes::loadChannelEmotes(
             });
     };
 
-    (*loadAttempt)(1);
+    enqueueChannel(channel, initialAttempt, 1);
 }
 
 // FIXME: This is mostly a duplicate of the Twitch loading. However, there's an
@@ -522,18 +629,21 @@ void SeventvEmotes::loadKickChannelEmotes(
     bool cacheHit)
 {
     const auto ticket = satorino::ReloadScope::track("7TV");
-    auto loadAttempt = std::make_shared<std::function<void(int)>>();
-    *loadAttempt = [channel, userID, callback = std::move(callback),
+    auto initialAttempt = std::make_shared<std::function<void(int)>>();
+    *initialAttempt = [channel, userID, callback = std::move(callback),
                     manualRefresh, cacheHit, ticket,
-                    loadAttempt](int attempt) mutable -> void {
+                    weakAttempt = std::weak_ptr(initialAttempt)](int attempt) mutable -> void {
+        auto loadAttempt = weakAttempt.lock();
+        auto slot = std::make_shared<ChannelSlot>();
         qCDebug(chatterinoSeventv)
             << "Reloading Kick 7TV Channel Emotes" << userID << manualRefresh
             << "attempt" << attempt;
 
         getApp()->getSeventvAPI()->getUserByKickID(
             userID,
-            [callback, channel, manualRefresh, userID, ticket, loadAttempt](
+            [callback, channel, manualRefresh, userID, ticket, loadAttempt, slot](
                 const auto &json, const auto &raw) {
+                slot->finish(false);
                 auto cleanup = qScopeGuard([loadAttempt] {
                     *loadAttempt = {};
                 });
@@ -600,9 +710,10 @@ void SeventvEmotes::loadKickChannelEmotes(
                 }
             },
             [userID, channel, manualRefresh, cacheHit, ticket, attempt,
-             loadAttempt](const auto &result) mutable {
+             loadAttempt, slot](const auto &result) mutable {
+                slot->finish(result.error() == QNetworkReply::TimeoutError);
                 maybeRetryTimeoutRequest(
-                    QString::number(userID), channel, result, attempt,
+                    result, attempt,
                     [channel, loadAttempt, attempt]() mutable {
                         if (channel.expired())
                         {
@@ -611,7 +722,7 @@ void SeventvEmotes::loadKickChannelEmotes(
                         }
                         if (*loadAttempt)
                         {
-                            (*loadAttempt)(attempt + 1);
+                            enqueueChannel(channel, loadAttempt, attempt + 1);
                         }
                     },
                     [userID, channel, manualRefresh, cacheHit, ticket, result,
@@ -659,7 +770,7 @@ void SeventvEmotes::loadKickChannelEmotes(
             });
     };
 
-    (*loadAttempt)(1);
+    enqueueChannel(channel, initialAttempt, 1);
 }
 
 std::optional<EmotePtr> SeventvEmotes::addEmote(

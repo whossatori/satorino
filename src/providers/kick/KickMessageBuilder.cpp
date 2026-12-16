@@ -410,6 +410,11 @@ void appendSeventvBadge(KickMessageBuilder &builder)
     {
         builder.emplace<BadgeElement>(*badge, MessageElementFlag::BadgeSevenTV);
     }
+    // satorino: same late badge insertion point as Twitch.
+    else if (builder.senderID && getSettings()->enableSevenTVEventAPI)
+    {
+        builder->pendingSevenTVIndex = static_cast<int>(builder->elements.size());
+    }
 }
 
 void appendChatterinoBadge(KickMessageBuilder &builder)

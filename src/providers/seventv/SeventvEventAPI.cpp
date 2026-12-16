@@ -38,7 +38,8 @@ public:
 
     std::unordered_set<QString> subscribedUsers;
 
-    std::unordered_set<QString> subscribedTwitchChannels;
+    // satorino: Twitch and Kick can share a numeric room ID.
+    std::unordered_set<ChannelCondition> subscribedChannels;
 
     std::chrono::milliseconds heartbeatInterval;
     QTimer heartbeatTimer;
@@ -131,7 +132,7 @@ void SeventvEventAPI::subscribeTwitchChannel(const QString &id)
 void SeventvEventAPI::subscribePlatformChannel(const QString &userID,
                                                const QString &platform)
 {
-    if (this->private_->subscribedTwitchChannels.insert(userID).second)
+    if (this->private_->subscribedChannels.emplace(userID, platform).second)
     {
         this->private_->subscribe({
             ChannelCondition{userID, platform},
@@ -183,7 +184,7 @@ void SeventvEventAPI::unsubscribeKickChannel(const QString &id)
 void SeventvEventAPI::unsubscribePlatformChannel(const QString &userID,
                                                  const QString &platform)
 {
-    if (this->private_->subscribedTwitchChannels.erase(userID) > 0)
+    if (this->private_->subscribedChannels.erase(ChannelCondition{userID, platform}) > 0)
     {
         this->private_->unsubscribe({
             ChannelCondition{userID, platform},

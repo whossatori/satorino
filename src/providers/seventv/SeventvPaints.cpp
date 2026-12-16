@@ -121,6 +121,7 @@ std::optional<std::shared_ptr<Paint>> parsePaint(const QJsonObject &paintJson)
         {
             return std::nullopt;
         }
+        image->enableCosmeticRetries();  // satorino: transient download errors
         image->setFrameCacheLifetime(SEVENTV_PAINT_FRAME_CACHE_LIFETIME);
 
         return std::make_shared<UrlPaint>(name, id, image, shadows);
@@ -250,6 +251,36 @@ void SeventvPaints::addPaint(const QJsonObject &paintJson)
 
     DebugCount::increase(DebugObject::SeventvPaints);
     this->knownPaints_[paintID] = *paint;
+
+    // satorino: replay only still-current assignments across all sockets.
+    bool changed = false;
+    auto replay = [&](auto &pending, auto &map) {
+        pending.resolve(paintID, [&](const QString &name) {
+            if (map.insert_or_assign(name, *paint).second)
+            {
+                DebugCount::increase(DebugObject::SeventvPaintAssignments);
+            }
+            changed = true;
+        });
+    };
+    replay(this->pendingTwitch_, this->twitchPaintMap_);
+    replay(this->pendingKick_, this->kickPaintMap_);
+    lock.unlock();
+    if (changed)
+    {
+        postToThread([] {
+            if (auto *app = tryGetApp())
+            {
+                app->getWindows()->invalidateChannelViewBuffers();
+            }
+        });
+    }
+}
+
+int SeventvPaints::overdue(qint64 now) const
+{
+    std::shared_lock lock(this->mutex_);
+    return this->pendingTwitch_.overdue(now) + this->pendingKick_.overdue(now);
 }
 
 void SeventvPaints::assignPaintToUsers(
@@ -258,14 +289,17 @@ void SeventvPaints::assignPaintToUsers(
     std::unique_lock lock(this->mutex_);
 
     const auto paintIt = this->knownPaints_.find(paintID);
-    if (paintIt == this->knownPaints_.end())
-    {
-        return;
-    }
+    const bool known = paintIt != this->knownPaints_.end();
+    const auto now = known ? 0 : seventv::loadTimeMs();
 
     bool changed = false;
     int64_t nAdded = 0;
-    auto addToMap = [&](auto &map, const QString &username) {
+    auto addToMap = [&](auto &map, auto &pending, const QString &username) {
+        pending.record(username, paintID, known, now);
+        if (!known)
+        {
+            return;
+        }
         auto it = map.find(username);
         if (it == map.end())
         {
@@ -283,10 +317,11 @@ void SeventvPaints::assignPaintToUsers(
     {
         std::visit(variant::Overloaded{
                        [&](const seventv::eventapi::TwitchUser &u) {
-                           addToMap(this->twitchPaintMap_, u.userName);
+                           addToMap(this->twitchPaintMap_, this->pendingTwitch_,
+                                    u.userName.toLower());
                        },
                        [&](const seventv::eventapi::KickUser &u) {
-                           addToMap(this->kickPaintMap_, u.userName);
+                           addToMap(this->kickPaintMap_, this->pendingKick_, u.userName);
                        },
                    },
                    user);
@@ -311,7 +346,8 @@ void SeventvPaints::clearPaintFromUsers(
     std::unique_lock lock(this->mutex_);
 
     int64_t nRemoved = 0;
-    auto removeFromMap = [&](auto &map, const QString &username) {
+    auto removeFromMap = [&](auto &map, auto &pending, const QString &username) {
+        pending.cancel(username, paintID);
         const auto it = map.find(username);
         if (it != map.end() && it->second->id == paintID)
         {
@@ -323,10 +359,11 @@ void SeventvPaints::clearPaintFromUsers(
     {
         std::visit(variant::Overloaded{
                        [&](const seventv::eventapi::TwitchUser &u) {
-                           removeFromMap(this->twitchPaintMap_, u.userName);
+                           removeFromMap(this->twitchPaintMap_, this->pendingTwitch_,
+                                      u.userName.toLower());
                        },
                        [&](const seventv::eventapi::KickUser &u) {
-                           removeFromMap(this->kickPaintMap_, u.userName);
+                           removeFromMap(this->kickPaintMap_, this->pendingKick_, u.userName);
                        },
                    },
                    user);

@@ -15,6 +15,7 @@
 #include "messages/MessageElement.hpp"
 #include "messages/Selection.hpp"
 #include "providers/cyextv/CyexTvLookup.hpp"
+#include "providers/seventv/SeventvBadges.hpp"
 #include "singletons/Resources.hpp"
 #include "singletons/Settings.hpp"
 #include "singletons/StreamerMode.hpp"
@@ -191,7 +192,26 @@ bool MessageLayout::layoutImpl(const MessageLayoutContext &ctx,
         layoutRequired = true;
     }
 
-    // satorino: a completed lookup invalidates only its waiting rows.
+    // satorino: only re-check visible misses after new grants. Keep the
+    // first resolved badge as a snapshot, as for a badge present at build.
+    if (this->message_->pendingSevenTVIndex >= 0 && !this->lateSevenTV_ &&
+        ctx.flags.has(MessageElementFlag::BadgeSevenTV))
+    {
+        auto *provider = getApp()->getSeventvBadges();
+        layoutRequired |= seventv::resolveLateBadge(
+            this->sevenTVRevision_, provider->revision(), [&] {
+                const auto &id = this->message_->userID;
+                auto badge = this->message_->platform == MessagePlatform::Kick
+                                 ? provider->getKickBadge(id.toULongLong())
+                                 : provider->getBadge({id});
+                if (badge)
+                {
+                    this->lateSevenTV_ = std::make_unique<BadgeElement>(
+                        *badge, MessageElementFlag::BadgeSevenTV);
+                }
+                return badge.has_value();
+            });
+    }
     layoutRequired |= this->pendingBadge_ && this->pendingBadge_->resolved;
     layoutRequired |= this->flags.has(MessageLayoutFlag::RequiresLayout);
     this->flags.unset(MessageLayoutFlag::RequiresLayout);
@@ -289,8 +309,11 @@ void MessageLayout::actuallyLayout(const MessageLayoutContext &ctx)
         this->localFlagMark_ = std::make_unique<TextElement>(
             QString::fromUtf8("⚑"), MessageElementFlag::Username,
             MessageColor::System);
+    // satorino: immutable message, visual insertion only.
+    int index = 0;
     for (const auto &element : this->message_->elements)
     {
+        const bool insertBadge = index++ == this->message_->pendingSevenTVIndex;
         if (!ctx.autoModReviewExpanded &&
             element->getFlags().has(MessageElementFlag::AutoModReviewExpanded))
         {
@@ -330,6 +353,10 @@ void MessageLayout::actuallyLayout(const MessageLayoutContext &ctx)
             continue;
         }
 
+        if (insertBadge && this->lateSevenTV_)
+        {
+            this->lateSevenTV_->addToContainer(container, ctx);
+        }
         if (hideReplies &&
             element->getFlags().has(MessageElementFlag::RepliedMessage))
         {

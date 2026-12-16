@@ -1,6 +1,7 @@
 #pragma once
 
 #include "providers/seventv/paints/Paint.hpp"
+#include "providers/seventv/SeventvLoad.hpp"
 
 #include <pajlada/signals/signalholder.hpp>
 #include <QJsonArray>
@@ -24,6 +25,7 @@ class SeventvPaints
 {
 public:
     SeventvPaints();
+    int overdue(qint64 now) const;
 
     void addPaint(const QJsonObject &paintJson);
     void assignPaintToUsers(const QString &paintID,
@@ -45,6 +47,9 @@ private:
     void updateHiddenPaints();
 
     mutable std::shared_mutex mutex_;
+    // satorino: entitlements may precede their definitions.
+    seventv::PendingAssignments<QString> pendingTwitch_;
+    seventv::PendingAssignments<QString> pendingKick_;
 
     std::unordered_map<QString, std::shared_ptr<Paint>> kickPaintMap_;
 

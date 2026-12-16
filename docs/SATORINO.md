@@ -1540,6 +1540,29 @@ the whole queue even after a drop. Sync hot files include SatorinoLive,
 SatorinoLiveNotifications, SatorinoLivePage, Settings and SettingsTransfer.
 Preserve sensitive requests, restricted mentions and backup exclusions.
 
+## 7TV channel startup and late cosmetics
+
+Channel metadata on Twitch and Kick shares six slots and a 50 ms start gap.
+The selected split gets first choice of the next open slot. Timeouts get
+two more attempts (2 s then 4 s, plus up to 500 ms jitter). Global and
+account requests, event subscriptions and chat are independent.
+
+Set `SATORINO_7TV_DIAG=1` before launch to emit `[7tv-load]` every 10 s.
+Active/queued/peak, cumulative timeouts and retries count channel metadata
+only. Paint/badge waiting counts are unmatched grants aged at least 10 s,
+not missing websocket traffic, invisible users or image downloads. The
+diagnostic emits counts only. Unset the variable and restart to stop it.
+
+Merge-sensitive files (satorino): preserve SeventvLoad.hpp and the queue
+in SeventvEmotes, platform keys in SeventvEventAPI, grant replay in SeventvPaints and BadgeRegistry, and
+the coalesced badge revision in SeventvBadges. Message and MessageBuilder
+(including KickMessageBuilder) preserve the insertion point for MessageLayout
+to display a late grant without rewriting history. Image.cpp/.hpp opt in
+only URL paint and badge assets to bounded retries on the selected CDN.
+Manual channel refresh re-arms up to 1024 exhausted transient image
+failures for the next use. Late badges are visual only. Filters and
+serialized messages keep their original arrival-time badge snapshot.
+
 ## 7TV image CDN
 
 Settings → Satorino → 7TV images offers four choices. The URL field beside

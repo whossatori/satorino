@@ -125,6 +125,16 @@ public:
     int height() const;
     QSizeF size() const;
     bool animated() const;
+    // satorino: only 7TV badge artwork and URL paints opt in.
+    static void rearmFailedCosmetics();
+    void enableCosmeticRetries()
+    {
+        if (!this->url_.string.isEmpty())
+        {
+            this->cosmetic_ = true;
+        }
+    }
+
     void setFrameCacheLifetime(std::chrono::milliseconds lifetime);
 
     bool operator==(const Image &image) = delete;
@@ -136,7 +146,7 @@ private:
     Image(qreal scale);
 
     void setPixmap(const QPixmap &pixmap);
-    void actuallyLoad(bool useCache = true);
+    void actuallyLoad(bool useCache = true, int attempt = 1);
     void expireFrames();
 
     const Url url_{};
@@ -149,6 +159,7 @@ private:
     const QSize expectedSize_{16, 16};
     bool useExpectedSizeForRead_{false};
     std::atomic_bool empty_{false};
+    std::atomic_bool cosmetic_{false};  // satorino: opt-in transient retries
 
     bool shouldLoad_{false};
     bool bypassCacheOnce_{false};
