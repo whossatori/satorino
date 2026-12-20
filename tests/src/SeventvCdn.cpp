@@ -10,7 +10,15 @@
 
 using namespace chatterino::seventv;
 
-TEST(SeventvCdn, DefaultPreservesOriginal)
+TEST(SeventvCdn, DefaultUsesLilb)
+{
+    const auto config = parseCdnConfig(DEFAULT_CDN_URL);
+    ASSERT_TRUE(config);
+    EXPECT_EQ(resolveCdnUrl(*config, "https://cdn.7tv.app/paint/a.webp"),
+              "https://cdn.lilb.dev/paint/a.webp");
+}
+
+TEST(SeventvCdn, ExplicitEmptyPreservesOriginal)
 {
     const QString source = "https://cdn.7tv.app/emote/a/1x.webp";
     for (const auto *value : {"", "   "})

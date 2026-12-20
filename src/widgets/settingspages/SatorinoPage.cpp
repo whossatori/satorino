@@ -110,16 +110,13 @@ void SatorinoPage::initLayout(GeneralPageView &layout)
         auto *provider = new QComboBox(group);
         provider->setAccessibleName("7TV image provider");
         provider->setFocusPolicy(Qt::StrongFocus);
-        provider->addItem("7TV (default)", QStringLiteral(""));
-        provider->addItem("wsrv.nl",
-                          QStringLiteral("https://wsrv.nl/?n=-1&url={url}"));
-        provider->addItem("cdn.lilb.dev",
-                          QStringLiteral("https://cdn.lilb.dev"));
+        provider->addItem("7TV (original)", QStringLiteral(""));
+        provider->addItem("cdn.lilb.dev (default)", setting.getDefaultValue());
         const int custom = provider->count();
         provider->addItem("Custom");
 
         auto *edit = new QLineEdit(group);
-        edit->setPlaceholderText("cdn.7tv.app (default)");
+        edit->setPlaceholderText("cdn.7tv.app (original)");
         edit->setClearButtonEnabled(true);
         label->setBuddy(edit);
         auto *reset = new QPushButton("Reset", group);
@@ -130,7 +127,7 @@ void SatorinoPage::initLayout(GeneralPageView &layout)
         row->addWidget(reset);
         column->addLayout(row);
         group->setToolTip("HTTPS mirror: https://cdn.example.com\n"
-                          "Proxy: https://wsrv.nl/?n=-1&url={url}");
+                          "Proxy: https://proxy.example.com/?url={url}");
 
         auto *error = new QLabel("Enter a valid HTTPS mirror or proxy URL with "
                                  "one {url} placeholder.",
@@ -139,8 +136,8 @@ void SatorinoPage::initLayout(GeneralPageView &layout)
         error->hide();
         column->addWidget(error);
         for (const auto *text :
-             {"Leave empty to use the default 7TV CDN. Requires restart.",
-              "A custom server can see your IP address and which images you "
+             {"Leave empty for the original 7TV CDN. Requires restart.",
+              "The selected server can see your IP address and which images you "
               "load."})
         {
             auto *note = new QLabel(text, group);
@@ -194,12 +191,12 @@ void SatorinoPage::initLayout(GeneralPageView &layout)
                          [edit, save] {
                              save(edit->text());
                          });
-        QObject::connect(reset, &QPushButton::clicked, group, [save] {
-            save(QString{});
+        QObject::connect(reset, &QPushButton::clicked, group, [save, &setting] {
+            save(setting.getDefaultValue());
         });
         layout.addWidget(group,
                          {"7TV CDN URL", "proxy", "mirror", "images", "emotes",
-                          "wsrv", "cdn.lilb.dev", "custom", "cache"});
+                          "cdn.lilb.dev", "custom", "cache"});
     }
 
     layout.addTitle("Chat");

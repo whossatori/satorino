@@ -1542,16 +1542,17 @@ Preserve sensitive requests, restricted mentions and backup exclusions.
 
 ## 7TV image CDN
 
-Settings → Satorino → 7TV images offers four choices. The URL field beside
+Settings → Satorino → 7TV images offers three choices. The URL field beside
 the dropdown is editable. Selecting Custom selects the text for replacement.
 Only the URL is stored in `/satorino/seventv/cdnUrl`. Existing saved values
-select the matching preset or Custom. Reset clears the URL. Restart to apply.
+select the matching preset or Custom. Reset selects cdn.lilb.dev. Restart to apply.
+The previous proxy preset and identical typed templates were stored as
+the same URL, so both appear as Custom and retain their URL.
 
 | Choice | Stored URL |
 | --- | --- |
-| 7TV (default) | Empty, preserving the host supplied by 7TV |
-| wsrv.nl | `https://wsrv.nl/?n=-1&url={url}` |
-| cdn.lilb.dev | `https://cdn.lilb.dev` |
+| 7TV (original) | Empty, preserving the host supplied by 7TV |
+| cdn.lilb.dev (default) | `https://cdn.lilb.dev` |
 | Custom | An HTTPS mirror with an optional path prefix, or an HTTPS template with one `{url}` in the path or query |
 
 A mirror keeps the original path and query. A template receives the full
@@ -1566,9 +1567,8 @@ Server-side retention is independent of the client's cache.
 
 ### Troubleshooting and regression checks
 
-- wsrv.nl rejected animations over 400 frames with `n=-1` during testing.
-  A global `n=400` flattened a shorter animation. Use the default or a
-  byte-preserving mirror if full animations are required.
+- Custom image proxies may limit animation length. Check the selected
+  provider if images are missing or static.
 - A channel emote timeout involves the 7TV metadata API. The API and event
   websocket bypass this setting. Startup timeouts with many open splits
   remain under investigation. Manual refresh keeps the live set until a

@@ -102,7 +102,7 @@ const CdnConfig &activeCdnConfig()
         if (!parsed)
         {
             qCWarning(chatterinoSeventv)
-                << "Invalid 7TV CDN setting, using the default CDN.";
+                << "Invalid 7TV CDN setting, using the original CDN.";
             return CdnConfig{};
         }
         return *parsed;

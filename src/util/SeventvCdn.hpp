@@ -10,6 +10,9 @@
 
 namespace chatterino::seventv {
 
+// satorino: an explicitly stored empty string still selects the original.
+inline constexpr auto DEFAULT_CDN_URL = "https://cdn.lilb.dev";
+
 struct CdnConfig {
     QString prefix;
     // Present (possibly empty) only for templates.
