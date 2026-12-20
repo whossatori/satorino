@@ -8,6 +8,7 @@
 #include "common/Literals.hpp"
 #include "controllers/accounts/AccountController.hpp"
 #include "controllers/highlights/HighlightController.hpp"
+#include "controllers/highlights/types/AnyHighlight.hpp"
 #include "controllers/ignores/IgnorePhrase.hpp"
 #include "controllers/sound/NullBackend.hpp"
 #include "lib/Snapshot.hpp"
@@ -807,6 +808,34 @@ TEST(IrcMessageHandler, RecentMessagesDoNotUpdateCurrentUserState)
     delete liveMessage;
     ASSERT_EQ(liveSink.messages().size(), 1);
     EXPECT_TRUE(channel->isVip());
+}
+
+TEST(IrcMessageHandler, CommunityGiftRecipientTint)
+{
+    MockApplication app(QString::fromUtf8(SETTINGS_DEFAULT));
+    const QColor tint(80, 50, 140, 110);
+    for (bool enabled : {false, true})
+    {
+        highlights::SubscriptionsHighlight sub;
+        sub.enabled = enabled;
+        sub.outcome.setBackgroundColor(tint);
+        auto &rules = getSettings()->sharedHighlights;
+        rules.clear();
+        rules.append(sub);
+        VectorMessageSink sink;
+        auto &batch = sink.communityGiftBatches();
+        batch.addSummary("batch", satorino::GiftSubsDisplay::SummaryWithRecipients);
+        ASSERT_TRUE(batch.addRecipient("batch", "one", "TestBloom", {}, sink));
+        ASSERT_TRUE(batch.addRecipient("batch", "two", "TestLeaf", {}, sink));
+        ASSERT_EQ(sink.messages().size(), 1);
+        const auto &row = sink.messages().front();
+        EXPECT_EQ(row->flags.has(MessageFlag::Highlighted), enabled);
+        if (enabled)
+        {
+            ASSERT_TRUE(row->highlightColor);
+            EXPECT_EQ(*row->highlightColor, tint);
+        }
+    }
 }
 
 TEST(IrcMessageHandler, CommunityGiftDisplayModes)

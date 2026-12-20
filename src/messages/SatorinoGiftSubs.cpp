@@ -4,9 +4,11 @@
 
 #include "messages/SatorinoGiftSubs.hpp"
 
+#include "controllers/highlights/types/AnyHighlight.hpp"
 #include "messages/Message.hpp"
 #include "messages/MessageBuilder.hpp"
 #include "messages/MessageSink.hpp"
+#include "singletons/Settings.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -72,6 +74,23 @@ bool CommunityGiftBatches::addRecipient(const QString &batchId,
                            batch->firstRecipientTime.time());
     builder->timestamp = batch->firstRecipientTime;
     builder->flags.set(MessageFlag::Subscription, MessageFlag::DoNotLog);
+    // satorino: borrow only the subscription tint. The original notice
+    // already handled sounds, mentions and window alerts.
+    const auto rules = getSettings()->sharedHighlights.readOnly();
+    for (const auto &rule : *rules)
+    {
+        const auto *sub = std::get_if<highlights::SubscriptionsHighlight>(&rule);
+        if (sub && highlights::isEnabled(rule))
+        {
+            const auto color = sub->outcome.getBackgroundColor();
+            if (color && color->isValid())
+            {
+                builder->flags.set(MessageFlag::Highlighted);
+                builder->highlightColor = color;
+                break;
+            }
+        }
+    }
     auto updated = builder.release();
     const auto previous = batch->message.lock();
     batch->message = updated;
