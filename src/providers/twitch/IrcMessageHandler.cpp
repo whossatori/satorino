@@ -70,12 +70,21 @@ QString communityGiftId(Communi::TagsRef tags)
     return id.isEmpty() ? tags.getOrEmpty("msg-param-origin-id") : id;
 }
 
+// satorino: anonymous gifts can use ordinary subgift IDs too.
+bool anonymousGift(Communi::TagsRef tags)
+{
+    return tags.getOrEmpty("msg-id").startsWith("anonsub") ||
+           tags.getOrEmpty("login").compare("ananonymousgifter", Qt::CaseInsensitive) == 0 ||
+           tags.getOrEmpty("display-name").compare("AnAnonymousGifter", Qt::CaseInsensitive) == 0;
+}
+
 void addGiftRecipientNotice(MessageSink &sink, TwitchChannel &channel,
                             const MessagePtr &message, Communi::TagsRef tags,
                             const QDateTime &time)
 {
     const auto giftId = communityGiftId(tags);
-    if (!giftId.isEmpty())
+    const bool anonymous = anonymousGift(tags);
+    if (!giftId.isEmpty() || anonymous)
     {
         auto name = tags.getOrEmpty("msg-param-recipient-display-name");
         if (name.isEmpty())
@@ -90,7 +99,7 @@ void addGiftRecipientNotice(MessageSink &sink, TwitchChannel &channel,
         if (sink.communityGiftBatches().addRecipient(
                 giftId,
                 recipientId.isEmpty() ? name.toCaseFolded() : recipientId, name,
-                time, sink))
+                time, sink, anonymous, tags.getOrEmpty("msg-param-origin-id")))
         {
             if (&sink == &channel)
             {
@@ -1043,9 +1052,13 @@ void IrcMessageHandler::parseUserNoticeMessageInto(Communi::IrcMessage *message,
         // satorino: keep the Twitch summary and correlate its follow-up notices.
         if (msgType == "submysterygift" || msgType == "anonsubmysterygift")
         {
+            const bool anonymous = anonymousGift(tags);
             sink.communityGiftBatches().addSummary(
                 communityGiftId(tags),
-                getSettings()->satorinoGiftSubsDisplay.getEnum());
+                getSettings()->satorinoGiftSubsDisplay.getEnum(),
+                anonymous ? tags.getOrEmpty("msg-param-origin-id") : QString{},
+                anonymous ? tags.getOrEmpty("msg-param-mass-gift-count").toInt() : 0,
+                anonymous ? time : QDateTime{});
         }
         if (msgType == "anonsubgift")
         {

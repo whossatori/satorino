@@ -47,15 +47,21 @@ constexpr std::optional<std::string_view> qmagicenumDisplayName(
 class CommunityGiftBatches
 {
 public:
-    void addSummary(const QString &id, GiftSubsDisplay mode);
+    void addSummary(const QString &id, GiftSubsDisplay mode,
+                    const QString &alternate = {}, int anonymousCount = 0,
+                    const QDateTime &time = {});
     bool addRecipient(const QString &batchId, const QString &recipientId,
                       const QString &name, const QDateTime &time,
-                      MessageSink &sink);
+                      MessageSink &sink, bool anonymous = false,
+                      const QString &alternate = {});
 
 private:
     struct Batch {
         QString id;
         GiftSubsDisplay mode;
+        QString alternate;
+        int remaining;
+        QDateTime summaryTime;
         QSet<QString> recipientIds{};
         QStringList names{};
         QDateTime firstRecipientTime{};

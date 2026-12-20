@@ -838,6 +838,67 @@ TEST(IrcMessageHandler, CommunityGiftRecipientTint)
     }
 }
 
+TEST(IrcMessageHandler, AnonymousGiftMatchPrecedence)
+{
+    using satorino::GiftSubsDisplay;
+    VectorMessageSink sink;
+    auto &batch = sink.communityGiftBatches();
+    const auto now = QDateTime::fromMSecsSinceEpoch(1700000000000);
+    const auto mode = GiftSubsDisplay::SummaryOnly;
+    batch.addSummary({}, mode, {}, 2, now);
+    batch.addSummary({}, mode, {}, 2, now);
+    batch.addSummary("batch", mode, "alias", 2, now);
+    EXPECT_TRUE(batch.addRecipient("alias", "one", "TestLeaf", now, sink, true));
+    EXPECT_FALSE(batch.addRecipient({}, "two", "TestBud", now, sink, true));
+    EXPECT_FALSE(batch.addRecipient({}, "two", "TestBud", now.addSecs(11),
+                                    sink, true));
+}
+
+TEST(IrcMessageHandler, AnonymousCommunityGiftModes)
+{
+    using satorino::GiftSubsDisplay;
+    MockApplication app(QString::fromUtf8(SETTINGS_DEFAULT));
+    initializeHelix(&app.helix);
+    auto channel = std::make_shared<TwitchChannel>("fixturegarden");
+    for (auto mode : {GiftSubsDisplay::Individual, GiftSubsDisplay::SummaryOnly,
+                      GiftSubsDisplay::SummaryWithRecipients})
+    {
+        getSettings()->satorinoGiftSubsDisplay.setValue(
+            qmagicenum::enumNameString(mode));
+        for (bool legacy : {false, true})
+        {
+            VectorMessageSink sink;
+            const auto parse = [&](QByteArray tags) {
+                auto notice = std::unique_ptr<Communi::IrcMessage>(
+                    Communi::IrcMessage::fromData(
+                        "@msg-id=" + tags +
+                        ";tmi-sent-ts=1700000000000 :tmi.twitch.tv USERNOTICE #fixturegarden",
+                        nullptr));
+                ASSERT_NE(notice, nullptr);
+                IrcMessageHandler::parseMessageInto(notice.get(), sink, channel.get());
+            };
+            const QByteArray prefix = legacy ? "anon" : "";
+            const QByteArray identity = ";login=ananonymousgifter;display-name=AnAnonymousGifter";
+            parse(prefix + "submysterygift" + identity +
+                  ";msg-param-mass-gift-count=2;msg-param-origin-id=batch;system-msg=Bundle");
+            for (const QByteArray &name : {QByteArray("TestLeaf"), QByteArray("TestBud")})
+            {
+                parse(prefix + "subgift" + identity +
+                      (legacy ? "" : ";msg-param-community-gift-id=other;msg-param-origin-id=batch") +
+                      ";msg-param-recipient-display-name=" + name + ";system-msg=Gift");
+            }
+            const auto &rows = sink.messages();
+            ASSERT_EQ(rows.size(), mode == GiftSubsDisplay::Individual ? 3U :
+                                   mode == GiftSubsDisplay::SummaryOnly ? 1U : 2U);
+            EXPECT_EQ(rows.front()->messageText, "Bundle");
+            if (mode == GiftSubsDisplay::SummaryWithRecipients)
+            {
+                EXPECT_EQ(rows.back()->messageText, "Users gifted: TestLeaf, TestBud");
+            }
+        }
+    }
+}
+
 TEST(IrcMessageHandler, CommunityGiftDisplayModes)
 {
     using satorino::GiftSubsDisplay;
