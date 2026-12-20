@@ -80,8 +80,9 @@ constexpr std::optional<std::string_view> qmagicenumDisplayName(
 }
 
 struct TwitchPopupSubscriberGrouping {
-    bool splitByTier = true;
-    TwitchPopupFormatLayout formatLayout = TwitchPopupFormatLayout::SeparateSections;
+    // satorino: classic single block unless the user opts into sections.
+    bool splitByTier = false;
+    TwitchPopupFormatLayout formatLayout = TwitchPopupFormatLayout::Mixed;
 };
 
 struct TwitchPopupSubscriberLabel {

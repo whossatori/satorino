@@ -1504,10 +1504,10 @@ public:
     QStringSetting satorinoSevenTVCDNUrl = {
         "/satorino/seventv/cdnUrl", seventv::DEFAULT_CDN_URL};
     BoolSetting satorinoSplitSubEmotesByTier = {
-        "/satorino/emotePopup/splitSubEmotesByTier", true};
+        "/satorino/emotePopup/splitSubEmotesByTier", false};
     EnumStringSetting<satorino::TwitchPopupFormatLayout> satorinoSubEmoteFormatLayout = {
         "/satorino/emotePopup/subEmoteFormatLayout",
-        satorino::TwitchPopupFormatLayout::SeparateSections};
+        satorino::TwitchPopupFormatLayout::Mixed};
 
 private:
     void updateModerationActions();

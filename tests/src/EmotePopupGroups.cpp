@@ -245,10 +245,20 @@ TEST(EmotePopupGroups, TwitchSubscriptionGroupsKeepTierFormatAndSearchOrder)
         {u"Juliet"_s, Tier::Tier2, Format::Unknown, u"other"_s},
         {u"Kilo"_s, Tier::Unknown, Format::Unknown, u"other"_s},
     };
-    const auto classify = [](const SubEntry &emote) {
-        return twitchPopupSubscriberGroup(emote.tier, emote.format);
+    const auto flat = twitchPopupSubscriberLabels();
+    ASSERT_EQ(flat.size(), 1U);
+    EXPECT_TRUE(flat.front().sectionTitle.isEmpty());
+    EXPECT_TRUE(flat.front().rowTitle.isEmpty());
+    for (const auto &emote : emotes)
+    {
+        EXPECT_EQ(twitchPopupSubscriberGroup(emote.tier, emote.format), 0U);
+    }
+    const TwitchPopupSubscriberGrouping split{
+        true, TwitchPopupFormatLayout::SeparateSections};
+    const auto classify = [split](const SubEntry &emote) {
+        return twitchPopupSubscriberGroup(emote.tier, emote.format, split);
     };
-    const auto &labels = twitchPopupSubscriberLabels();
+    const auto labels = twitchPopupSubscriberLabels(split);
     const auto allGroups =
         groupEmotePopup(emotes, labels, classify, [](const SubEntry &) {
             return true;
@@ -448,8 +458,10 @@ TEST(EmotePopupGroups, FilteringDecidesWhetherVisibleEmotesNeedTierSections)
         return std::pair{tier, Format::Animated};
     };
 
+    const TwitchPopupSubscriberGrouping split{
+        true, TwitchPopupFormatLayout::SeparateSections};
     const auto mixed = groupTwitchPopupSubscriberEmotes(
-        tiers, {}, metadata, [](Tier) {
+        tiers, split, metadata, [](Tier) {
             return true;
         });
     ASSERT_EQ(mixed.size(), 2U);
@@ -460,7 +472,7 @@ TEST(EmotePopupGroups, FilteringDecidesWhetherVisibleEmotesNeedTierSections)
     EXPECT_EQ(mixed[1].emotes, (std::vector{Tier::Unknown}));
 
     const auto unknownOnly = groupTwitchPopupSubscriberEmotes(
-        tiers, {}, metadata, [](Tier tier) {
+        tiers, split, metadata, [](Tier tier) {
             return tier == Tier::Unknown;
         });
     ASSERT_EQ(unknownOnly.size(), 1U);
@@ -469,7 +481,7 @@ TEST(EmotePopupGroups, FilteringDecidesWhetherVisibleEmotesNeedTierSections)
     EXPECT_EQ(unknownOnly[0].emotes, mixed[1].emotes);
 
     EXPECT_TRUE(groupTwitchPopupSubscriberEmotes(
-                    tiers, {}, metadata, [](Tier) {
+                    tiers, split, metadata, [](Tier) {
                         return false;
                     }).empty());
 }
