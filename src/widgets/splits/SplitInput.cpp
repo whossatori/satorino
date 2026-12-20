@@ -59,6 +59,7 @@
 #include <QActionGroup>
 #include <QCompleter>
 #include <QContextMenuEvent>
+#include <QGuiApplication>
 #include <QDateTime>
 #include <QKeyEvent>
 #include <QMenu>
@@ -2749,6 +2750,11 @@ void SplitInput::updateRaidStatus()
 
 void SplitInput::onCursorPositionChanged()
 {
+    // satorino: a drag starts with a collapsed cursor and may cross its anchor.
+    if (QGuiApplication::mouseButtons().testFlag(Qt::LeftButton))
+    {
+        return;
+    }
     this->updateCompletionPopup();
 }
 
@@ -3045,7 +3051,9 @@ void SplitInput::openOutgoingTranslationMenu()
 
 void SplitInput::updateCompletionPopup()
 {
-    if (this->updatingCommandCompletionText_)
+    // satorino: leave existing suggestions in place during selection.
+    if (this->updatingCommandCompletionText_ ||
+        this->ui_.textEdit->textCursor().hasSelection())
     {
         return;
     }
