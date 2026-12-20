@@ -810,6 +810,14 @@ TEST(IrcMessageHandler, RecentMessagesDoNotUpdateCurrentUserState)
     EXPECT_TRUE(channel->isVip());
 }
 
+// satorino: the existing fallback must stay individual on an empty profile.
+TEST(IrcMessageHandler, CommunityGiftsDefaultToIndividual)
+{
+    MockApplication app(QString::fromUtf8(SETTINGS_DEFAULT));
+    EXPECT_EQ(getSettings()->satorinoGiftSubsDisplay.getEnum(),
+              satorino::GiftSubsDisplay::Individual);
+}
+
 TEST(IrcMessageHandler, CommunityGiftRecipientTint)
 {
     MockApplication app(QString::fromUtf8(SETTINGS_DEFAULT));
