@@ -1333,7 +1333,7 @@ The updated workflow and portable launch are **NOT RUN** locally.
 ## Stage G batch 39
 
 Settings → satorino → Emote priority controls duplicate emote names in
-new chat messages. The order starts at Twitch, FFZ, BTTV and 7TV and
+new chat messages. The order starts at 7TV, BTTV, FFZ and Twitch and
 can be reordered or reset. Within a provider, personal emotes (7TV)
 and channel emotes take precedence over globals. The Twitch option
 uses Twitch-tagged occurrences. On Kick, the order applies to third-party

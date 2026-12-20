@@ -22,10 +22,11 @@ enum class EmoteProvider : uint8_t {
 using EmotePriority = std::array<EmoteProvider, 4>;
 
 inline constexpr EmotePriority DEFAULT_EMOTE_PRIORITY{
-    EmoteProvider::Twitch,
-    EmoteProvider::Ffz,
-    EmoteProvider::Bttv,
+    // satorino: first available provider wins on new profiles and Reset.
     EmoteProvider::SevenTV,
+    EmoteProvider::Bttv,
+    EmoteProvider::Ffz,
+    EmoteProvider::Twitch,
 };
 
 QStringView emoteProviderName(EmoteProvider provider);

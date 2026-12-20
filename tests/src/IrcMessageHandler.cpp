@@ -987,7 +987,7 @@ TEST(IrcMessageHandler, EmotePriorityCanOverrideAndRestoreTaggedTwitchEmote)
         for (const bool preferBttv : {false, true})
         {
             getSettings()->satorinoEmotePriority.setValue(
-                preferBttv ? QStringList{"BTTV"} : QStringList{});
+                preferBttv ? QStringList{} : QStringList{"Twitch"});
             auto irc = std::unique_ptr<Communi::IrcMessage>(
                 Communi::IrcMessage::fromData(raw, nullptr));
             ASSERT_NE(irc, nullptr);

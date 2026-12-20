@@ -12,9 +12,12 @@ using namespace chatterino;
 TEST(EmotePriority, RepairsIncompleteOrInvalidSettings)
 {
     using enum EmoteProvider;
-    EXPECT_EQ(parseEmotePriority({}), DEFAULT_EMOTE_PRIORITY);
+    EXPECT_EQ(parseEmotePriority({}),
+              (EmotePriority{SevenTV, Bttv, Ffz, Twitch}));
+    EXPECT_EQ(parseEmotePriority({"Twitch", "FFZ", "BTTV", "7TV"}),
+              (EmotePriority{Twitch, Ffz, Bttv, SevenTV}));
     EXPECT_EQ(parseEmotePriority({"7TV", "invalid", "7TV", "BTTV"}),
-              (EmotePriority{SevenTV, Bttv, Twitch, Ffz}));
+              (EmotePriority{SevenTV, Bttv, Ffz, Twitch}));
 }
 
 TEST(EmotePriority, SelectsFirstAvailableProviderIncludingTwitch)
@@ -33,7 +36,8 @@ TEST(EmotePriority, SelectsFirstAvailableProviderIncludingTwitch)
         }
         return {};
     };
-    EXPECT_EQ(firstEmote(DEFAULT_EMOTE_PRIORITY, lookup), native);
+    EXPECT_EQ(firstEmote(DEFAULT_EMOTE_PRIORITY, lookup), ffz);
+    EXPECT_EQ(firstEmote(parseEmotePriority({"Twitch"}), lookup), native);
     EXPECT_EQ(firstEmote(parseEmotePriority({"7TV", "FFZ"}), lookup), ffz);
     EXPECT_FALSE(firstEmote(DEFAULT_EMOTE_PRIORITY, [](EmoteProvider) {
         return std::shared_ptr<int>{};
