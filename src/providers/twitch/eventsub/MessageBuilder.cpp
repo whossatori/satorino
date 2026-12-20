@@ -445,8 +445,12 @@ void appendAutoModReviewActions(EventSubMessageBuilder &builder,
         {
             resolution += u" · " % item.statusDetail;
         }
+        // satorino: enlarge compact decisions by one chat font step.
+        const auto decisionStyle = statusStyle == FontStyle::ChatSmall
+                                       ? FontStyle::ChatMediumSmall
+                                       : statusStyle;
         builder.emplace<TextElement>(resolution, flags, MessageColor::System,
-                                     statusStyle);
+                                     decisionStyle);
         return;
     }
 
