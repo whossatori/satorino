@@ -3928,6 +3928,12 @@ void MessageBuilder::appendSeventvBadges(const QString &userID)
         /// e.g. "7tv:NNYS 2024"
         this->message().externalBadges.emplace_back((*badge)->name.string);
     }
+    // satorino: retain the provider order even if the grant arrives later.
+    else if (!userID.isEmpty() && getSettings()->enableSevenTVEventAPI)
+    {
+        this->message().pendingSevenTVIndex =
+            static_cast<int>(this->message().elements.size());
+    }
 }
 
 void MessageBuilder::appendHomiesBadges(const QString &userID)

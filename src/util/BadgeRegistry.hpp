@@ -1,6 +1,7 @@
 #pragma once
 
 #include "common/Aliases.hpp"
+#include "providers/seventv/SeventvLoad.hpp"
 
 #include <QJsonObject>
 
@@ -23,6 +24,7 @@ class BadgeRegistry
 {
 public:
     virtual ~BadgeRegistry() = default;
+    int overdue(qint64 now) const;
 
     std::optional<EmotePtr> getBadge(const UserId &id) const;
 
@@ -46,12 +48,19 @@ public:
 protected:
     BadgeRegistry() = default;
 
+    // satorino: only the 7TV multi-user event path uses these.
+    virtual void badgeAssigned()
+    {
+    }
+
     virtual QString idForBadge(const QJsonObject &badgeJson) const = 0;
     virtual EmotePtr createBadge(const QString &id,
                                  const QJsonObject &badgeJson) const = 0;
 
 private:
     mutable std::shared_mutex mutex_;
+    seventv::PendingAssignments<QString> pendingTwitch_;
+    seventv::PendingAssignments<uint64_t> pendingKick_;
 
     std::unordered_map<QString, EmotePtr> badgeMap_;
     /// user-id => badge

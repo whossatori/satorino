@@ -625,6 +625,7 @@ set(SOURCE_FILES
         providers/seventv/SeventvCosmetics.hpp
         providers/seventv/SeventvEmotes.cpp
         providers/seventv/SeventvEmotes.hpp
+        providers/seventv/SeventvLoad.hpp # satorino: channel scheduling and pending grants
         providers/seventv/SeventvEventAPI.cpp
         providers/seventv/SeventvEventAPI.hpp
         providers/seventv/SeventvHiddenPaint.hpp

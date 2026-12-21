@@ -28,7 +28,11 @@
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QThreadPool>
+#include <QRandomGenerator>
 #include <QTimer>
+#include <deque>
+
+#include "providers/seventv/SeventvLoad.hpp"
 #include <QUrl>
 
 #include <algorithm>
@@ -54,6 +58,10 @@ constexpr int64_t IMAGE_POOL_RELIEF_BYTES = 8LL * 1024 * 1024;
 namespace {
 
 using namespace chatterino;
+
+// satorino: GUI-only, bounded, weak references. A manual refresh arms
+// demand loading again without starting a burst of offscreen artwork.
+std::deque<std::weak_ptr<Image>> failedCosmetics;
 
 std::pair<QSize, bool> limitedAutoScaleSize(
     QSize original, std::optional<uint16_t> optAutoScale)
@@ -663,6 +671,24 @@ void Image::load() const
     }
 }
 
+void Image::rearmFailedCosmetics()
+{
+    assertInGuiThread();
+    if (failedCosmetics.empty())
+    {
+        return;
+    }
+    for (auto &weak : failedCosmetics)
+    {
+        if (auto image = weak.lock())
+        {
+            image->retryOnNextLoad();
+        }
+    }
+    failedCosmetics.clear();
+    getApp()->getWindows()->invalidateChannelViewBuffers();
+}
+
 void Image::retryOnNextLoad()
 {
     assertInGuiThread();
@@ -760,7 +786,7 @@ QSizeF Image::size() const
     return this->expectedSize_.toSizeF() * this->scale_;
 }
 
-void Image::actuallyLoad(bool useCache)
+void Image::actuallyLoad(bool useCache, int attempt)
 {
     auto weak = weakOf(this);
     auto onSuccess = [weak](const auto &result) {
@@ -834,14 +860,41 @@ void Image::actuallyLoad(bool useCache)
 
         assignFrames(shared, parsed);
     };
-    auto onError = [weak](const auto &) {
+    auto onError = [weak, attempt](const NetworkResult &result) {
         auto shared = weak.lock();
         if (!shared)
         {
             return false;
         }
 
+        // satorino: keep the image eligible while the bounded retry is
+        // pending. A retry uses the same CDN and bypasses the disk cache.
+        if (shared->cosmetic_ && qApp &&
+            seventv::retryCosmetic(attempt, result.status().value_or(0)))
+        {
+            const auto delay = seventv::retryDelay(
+                attempt, QRandomGenerator::global()->bounded(501));
+            QTimer::singleShot(delay, qApp, [weak, attempt] {
+                if (auto image = weak.lock();
+                    image && !isAppAboutToQuit() && !image->loaded())
+                {
+                    image->actuallyLoad(false, attempt + 1);
+                }
+            });
+            return true;
+        }
         shared->empty_ = true;
+        if (shared->cosmetic_ && qApp &&
+            seventv::retryCosmetic(1, result.status().value_or(0)))
+        {
+            QMetaObject::invokeMethod(qApp, [weak] {
+                if (failedCosmetics.size() >= 1024)
+                {
+                    failedCosmetics.pop_front();
+                }
+                failedCosmetics.push_back(weak);
+            }, Qt::QueuedConnection);
+        }
 
         return true;
     };
@@ -878,6 +931,10 @@ void Image::actuallyLoad(bool useCache)
         const auto download =
             seventv::resolveCdnUrl(seventv::activeCdnConfig(), source);
         auto request = NetworkRequest(download).concurrent();
+        if (this->cosmetic_)
+        {
+            request = std::move(request).timeout(30000);
+        }
         if (download != source)
         {
             request = std::move(request).redactUrl();

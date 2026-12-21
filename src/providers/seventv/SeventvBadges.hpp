@@ -4,6 +4,7 @@
 
 #include <QJsonObject>
 
+#include <atomic>
 #include <memory>
 
 namespace chatterino {
@@ -15,6 +16,17 @@ class SeventvBadges : public BadgeRegistry
 {
 public:
     SeventvBadges() = default;
+
+    // satorino: published on the GUI thread after a burst of grants.
+    unsigned revision() const
+    {
+        return this->revision_;
+    }
+
+private:
+    std::atomic_bool queued_{false};
+    unsigned revision_ = 1;
+    void badgeAssigned() override;
 
 protected:
     QString idForBadge(const QJsonObject &badgeJson) const override;
