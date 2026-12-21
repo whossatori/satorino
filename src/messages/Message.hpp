@@ -68,6 +68,7 @@ struct Message {
     std::unordered_map<QString, QString> twitchBadgeInfos;
 
     QStringList externalBadges;
+    int satorinoBadgeIndex = -1;  // satorino: start of the live badge row
     int pendingSevenTVIndex = -1;  // satorino: late badge insertion point
 
     std::shared_ptr<QColor> highlightColor;

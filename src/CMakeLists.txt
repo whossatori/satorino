@@ -1238,6 +1238,8 @@ set(SOURCE_FILES
         providers/cyextv/CyexTvLookup.hpp
         singletons/SatorinoStartupUpdate.cpp
         singletons/SatorinoStartupUpdate.hpp
+        providers/satorino/BadgeStream.cpp
+        providers/satorino/BadgeStream.hpp
         providers/satorino/SatorinoBadges.cpp
         providers/satorino/SatorinoBadges.hpp
         controllers/emotes/EmotePriority.cpp

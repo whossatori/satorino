@@ -5,6 +5,7 @@
 #pragma once
 
 #include "messages/Emote.hpp"
+#include "providers/satorino/BadgeStream.hpp"
 
 #include "util/SatorinoReload.hpp"  // satorino: manual reload completion
 
@@ -34,14 +35,21 @@ class SatorinoBadges final : public QObject
 {
 public:
     void initialize();
+    unsigned revision() const
+    {
+        return this->revision_;
+    }
     void refresh();
     std::vector<EmotePtr> getBadges(const QString &twitchId) const;
 
 private:
+    void refreshLive();
     void requestFeed(bool legacy);
     void handleResponse(const NetworkResult &result, bool legacy);
 
     pajlada::Signals::SignalHolder connections_;
+    unsigned revision_ = 0;
+    satorino::BadgeStream stream_{[this] { this->refreshLive(); }};
     bool requestInFlight_ = false;
     std::vector<satorino::ReloadTicket> reloadTickets_;
     QByteArray etag_;

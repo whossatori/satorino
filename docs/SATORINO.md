@@ -1214,10 +1214,14 @@ and C++ tests are **NOT RUN**.
 ## Stage G batch 27
 
 Satorino badges load on startup when enabled, when switched on, and when
-the full reload hotkey runs (F5 by default in a chat split). The badge feed
-has no background polling or retry timer. An in-flight request absorbs
-repeated refreshes. Conditional requests, v1 fallback and the last good
-snapshot still apply. New Twitch messages use the refreshed choices.
+the full reload hotkey runs (F5 by default in a chat split). One anonymous WebSocket
+at wss://satorino.satos.cc/api/badges/v2/ws announces the latest quoted
+feed digest on connect and public changes. The client sends no user data.
+It fetches the HTTPS v2 snapshot on mismatch, coalesces updates, retries
+failures with backoff and closes the socket when badges are disabled.
+Conditional requests, v1 fallback and the last good snapshot still apply.
+Twitch chat layouts replace the Satorino row at its original position on
+a feed change. Existing message filters retain their original metadata.
 Windows compilation and C++ tests are **NOT RUN**.
 
 ## Stage G batch 28

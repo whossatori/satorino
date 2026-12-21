@@ -4139,7 +4139,14 @@ void MessageBuilder::appendCyexTvBadge(const QString &userID)
 
 void MessageBuilder::appendSatorinoBadge(const QString &userID)
 {
-    if (!getSettings()->showBadgesSatorino || userID.isEmpty())
+    if (userID.isEmpty())
+    {
+        return;
+    }
+    // Keep an anchor even when no badge is equipped at message creation.
+    this->message().satorinoBadgeIndex =
+        static_cast<int>(this->message().elements.size());
+    if (!getSettings()->showBadgesSatorino)
     {
         return;
     }

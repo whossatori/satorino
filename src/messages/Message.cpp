@@ -74,6 +74,7 @@ std::shared_ptr<Message> Message::clone() const
     cloned->twitchBadges = this->twitchBadges;
     cloned->twitchBadgeInfos = this->twitchBadgeInfos;
     cloned->externalBadges = this->externalBadges;
+    cloned->satorinoBadgeIndex = this->satorinoBadgeIndex;
     cloned->pendingSevenTVIndex = this->pendingSevenTVIndex;  // satorino: late badge
     cloned->highlightColor = this->highlightColor;
     cloned->highlightMatches = this->highlightMatches;

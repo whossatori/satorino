@@ -15,6 +15,7 @@
 #include "messages/MessageElement.hpp"
 #include "messages/Selection.hpp"
 #include "providers/cyextv/CyexTvLookup.hpp"
+#include "providers/satorino/SatorinoBadges.hpp"
 #include "providers/seventv/SeventvBadges.hpp"
 #include "singletons/Resources.hpp"
 #include "singletons/Settings.hpp"
@@ -212,6 +213,11 @@ bool MessageLayout::layoutImpl(const MessageLayoutContext &ctx,
                 return badge.has_value();
             });
     }
+    if (this->message_->satorinoBadgeIndex >= 0 &&
+        ctx.flags.has(MessageElementFlag::BadgeSatorino))
+    {
+        layoutRequired |= this->updateSatorinoBadges();
+    }
     layoutRequired |= this->pendingBadge_ && this->pendingBadge_->resolved;
     layoutRequired |= this->flags.has(MessageLayoutFlag::RequiresLayout);
     this->flags.unset(MessageLayoutFlag::RequiresLayout);
@@ -251,6 +257,52 @@ bool MessageLayout::layoutImpl(const MessageLayoutContext &ctx,
         this->container_.reset();
     }
 
+    return true;
+}
+
+// satorino: only visit a visible author's assignment once per feed version.
+// Keep filter metadata immutable and retain creators for tooltip hit testing.
+bool MessageLayout::updateSatorinoBadges()
+{
+    const auto *provider = getApp()->getSatorinoBadges();
+    if (!provider || this->satorinoRevision_ == provider->revision())
+    {
+        return false;
+    }
+    this->satorinoRevision_ = provider->revision();
+    const auto current = provider->getBadges(this->message_->userID);
+    const auto &elements = this->satorinoBadges_ ? *this->satorinoBadges_
+                                                 : this->message_->elements;
+    size_t index = this->satorinoBadges_
+                       ? 0
+                       : static_cast<size_t>(this->message_->satorinoBadgeIndex);
+    size_t matched = 0;
+    while (index < elements.size() &&
+           elements[index]->getFlags().has(MessageElementFlag::BadgeSatorino))
+    {
+        const auto *old = dynamic_cast<const BadgeElement *>(elements[index].get());
+        if (matched == current.size() || !old ||
+            old->getEmote()->id.string != current[matched]->id.string)
+        {
+            break;
+        }
+        ++index;
+        ++matched;
+    }
+    if (matched == current.size() &&
+        (index >= elements.size() ||
+         !elements[index]->getFlags().has(MessageElementFlag::BadgeSatorino)))
+    {
+        return false;
+    }
+    auto replacement = std::make_unique<LiveBadges>();
+    for (const auto &badge : current)
+    {
+        replacement->push_back(std::make_unique<BadgeElement>(
+            badge, MessageElementFlag::BadgeSatorino));
+    }
+    this->container_.reset();
+    this->satorinoBadges_ = std::move(replacement);
     return true;
 }
 
@@ -313,6 +365,7 @@ void MessageLayout::actuallyLayout(const MessageLayoutContext &ctx)
     int index = 0;
     for (const auto &element : this->message_->elements)
     {
+        const bool insertSatorino = index == this->message_->satorinoBadgeIndex;
         const bool insertBadge = index++ == this->message_->pendingSevenTVIndex;
         if (!ctx.autoModReviewExpanded &&
             element->getFlags().has(MessageElementFlag::AutoModReviewExpanded))
@@ -356,6 +409,20 @@ void MessageLayout::actuallyLayout(const MessageLayoutContext &ctx)
         if (insertBadge && this->lateSevenTV_)
         {
             this->lateSevenTV_->addToContainer(container, ctx);
+        }
+        if (this->satorinoBadges_)
+        {
+            if (insertSatorino)
+            {
+                for (const auto &badge : *this->satorinoBadges_)
+                {
+                    badge->addToContainer(container, ctx);
+                }
+            }
+            if (element->getFlags().has(MessageElementFlag::BadgeSatorino))
+            {
+                continue;
+            }
         }
         if (hideReplies &&
             element->getFlags().has(MessageElementFlag::RepliedMessage))

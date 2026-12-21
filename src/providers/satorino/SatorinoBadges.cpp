@@ -11,7 +11,9 @@
 #include "common/QLogging.hpp"
 #include "messages/Image.hpp"
 #include "singletons/Settings.hpp"
+#include "singletons/WindowManager.hpp"
 
+#include <QCryptographicHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -185,6 +187,7 @@ void SatorinoBadges::initialize()
 {
     getSettings()->showBadgesSatorino.connect(
         [this](bool enabled, auto) {
+            this->stream_.setEnabled(enabled && !getApp()->isTest());
             if (enabled)
             {
                 this->refresh();
@@ -233,9 +236,25 @@ void SatorinoBadges::refresh()
     this->requestFeed(false);
 }
 
+void SatorinoBadges::refreshLive()
+{
+    if (!this->requestInFlight_ && getSettings()->showBadgesSatorino &&
+        !isAppAboutToQuit())
+    {
+        this->requestInFlight_ = true;
+        this->requestFeed(false);
+    }
+}
+
 void SatorinoBadges::requestFeed(bool legacy)
 {
-    auto request = NetworkRequest(legacy ? LEGACY_FEED_URL : BADGE_FEED_URL)
+    std::string url = legacy ? LEGACY_FEED_URL : BADGE_FEED_URL;
+    const auto pending = this->stream_.pending();
+    if (!legacy && !pending.isEmpty())
+    {
+        url += "?rev=" + pending.mid(1, 64).toStdString();
+    }
+    auto request = NetworkRequest(url)
                        .header("Accept", "application/json")
                        .attribute(QNetworkRequest::CacheLoadControlAttribute,
                                   QNetworkRequest::AlwaysNetwork)
@@ -285,6 +304,21 @@ void SatorinoBadges::handleResponse(const NetworkResult &result, bool legacy)
                 this->users_.swap(*users);
             }
             this->etag_ = result.etag();
+            if (!legacy)
+            {
+                // The CDN can weaken or strip ETags during compression.
+                const auto digest = QCryptographicHash::hash(
+                    result.getData(), QCryptographicHash::Sha256);
+                this->stream_.applied('"' + digest.toHex() + '"');
+            }
+            ++this->revision_;
+            if (auto *app = tryGetApp(); app && !isAppAboutToQuit())
+            {
+                if (auto *windows = app->getWindows())
+                {
+                    windows->layoutChannelViews();
+                }
+            }
             complete();
             return;
         }

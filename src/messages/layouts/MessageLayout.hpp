@@ -15,6 +15,7 @@
 #include <cinttypes>
 #include <memory>
 #include <optional>
+#include <vector>
 
 namespace chatterino {
 
@@ -104,6 +105,7 @@ public:
 private:
     bool layoutImpl(const MessageLayoutContext &ctx,
                     bool shouldInvalidateBuffer, bool retainContainer);
+    bool updateSatorinoBadges();
     void actuallyLayout(const MessageLayoutContext &ctx);
     void updateBuffer(QPixmap *buffer, const MessagePaintContext &ctx);
 
@@ -113,6 +115,10 @@ private:
     // satorino: declared before container so the prefix outlives its layout elements.
     std::unique_ptr<MessageElement> localFlagMark_;
     std::unique_ptr<MessageElement> lateSevenTV_;  // satorino: late grant
+    // Null uses the original message. An empty replacement hides old badges.
+    using LiveBadges = std::vector<std::unique_ptr<MessageElement>>;
+    std::unique_ptr<LiveBadges> satorinoBadges_;
+    unsigned satorinoRevision_ = 0;
     std::unique_ptr<MessageLayoutContainer> container_;
     // satorino: layout owns the late element just like the local prefix.
     unsigned sevenTVRevision_ = 0;
