@@ -171,3 +171,24 @@ TEST(SatorinoBadges, ExpandedRosterShowsAllSevenSelectedBadgeTypes)
         EXPECT_EQ(owner[static_cast<size_t>(i)]->tooltip.string, titles[i]);
     }
 }
+
+TEST(SatorinoBadges, LiveRowComparisonIncludesTooltipAndArtwork)
+{
+    const auto snapshot = [](const QString &name, const QString &url) {
+        const QJsonObject badge{{"name", name}, {"image1x", url}};
+        const QJsonObject root{
+            {"version", 2},
+            {"badges", QJsonObject{{"custom-test", badge}}},
+            {"users", QJsonObject{{"42", QJsonArray{"custom-test"}}}},
+        };
+        return satorino::parseBadgeFeed(QJsonDocument(root).toJson())
+            .value()
+            .at("42")
+            .front();
+    };
+    const QString url = "https://satorino.satos.cc/badges/custom-test.webp";
+    const auto initial = snapshot("Test", url);
+    EXPECT_EQ(*initial, *snapshot("Test", url));
+    EXPECT_NE(*initial, *snapshot("Renamed", url));
+    EXPECT_NE(*initial, *snapshot("Test", url + "?v=2"));
+}

@@ -282,7 +282,7 @@ bool MessageLayout::updateSatorinoBadges()
     {
         const auto *old = dynamic_cast<const BadgeElement *>(elements[index].get());
         if (matched == current.size() || !old ||
-            old->getEmote()->id.string != current[matched]->id.string)
+            *old->getEmote() != *current[matched])
         {
             break;
         }
