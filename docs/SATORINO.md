@@ -1135,25 +1135,12 @@ Inline message layout can look up a channel, so the server now snapshots
 the open channels under the registry mutex and releases it before invoking
 callbacks. The Windows app build and live whisper checks are **NOT RUN**.
 
-## Stage G batch 23
+## Cyex Twitch badges
 
-Added the Cyex Deck badge provider for Twitch chat, pinned messages and the
-Twitch badge picker's chat preview. The Cyex checkbox in Visible badges is on
-by default.
-Badge kinds load from Cyex at startup. User assignments refresh every 30
-minutes with If-None-Match, keep the previous list on 304 or failure, and
-honor Retry-After on 429. Founders show their number in the tooltip and
-custom badges use the user's own versioned 1x/2x/4x images. New messages
-use the latest successful snapshot. The Windows app build and in-app badge
-checks are **NOT RUN**.
-
-## cyex.tv Twitch badges
-
-**Satorino → Appearance → Show cyex.tv badges** and **General → Visible
-badges → cyex.tv** control the same setting, `/satorino/badges/cyextv`.
-It starts enabled, like Cyex Deck. Turning it off stops new lookups and
-clears the pending queue and chatter cache. Cyex Deck and Satorino retain
-their own switches. This provider displays badges only.
+**General → Advanced → Visible badges → Cyex** controls cyex.tv.
+Keep `/satorino/badges/cyextv` (enabled by default) so existing choices
+survive upgrades. The old Cyex Deck provider and its separate preference
+are retired. Disabling Cyex clears the lookup queue and chatter cache.
 
 When enabled, Satorino sends Twitch user IDs to api.cyex.tv for badge
 lookup. The API requests use private logging, no credentials and no disk
@@ -1170,16 +1157,16 @@ message to reconnect earlier rows without keeping those rows alive.
 Message filters see only badges known when the message was built.
 The name in the tooltip comes from the catalogue. Chat uses the 18, 36
 and 72 px WebP files, the shared image budget and animation clock, and
-the same downsampling helper as Cyex Deck.
+device-pixel alignment when downsampling.
 
 Sync hot files include `MessageLayout` and `MessageLayoutContainer`
 (row refresh), `src/messages/layouts/MessageLayoutElement.cpp`
 (shared sampling), `src/messages/MessageElement.hpp` (bit 54),
 `src/messages/MessageBuilder.cpp` (Twitch and picker preview),
-`src/widgets/helper/PinnedMessageBanner.cpp`, the General and Satorino
-settings pages, WindowManager, Application and its EmptyApplication mock.
+`src/widgets/helper/PinnedMessageBanner.cpp`, the General
+settings page, WindowManager, Application and its EmptyApplication mock.
 Keep the independent provider under `src/providers/cyextv/` registered
-in CMake alongside the existing Cyex Deck code.
+in CMake.
 
 ## Stage G batch 24
 

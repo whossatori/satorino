@@ -401,7 +401,6 @@ private:
     void appendBadgeHQBadges(const QString &userID);
     void appendLimerinoBadges(const QString &userID);
     void appendMoltorinoBadges(const QString &userID);
-    void appendCyexBadges(const QString &userID);  // satorino
     void appendCyexTvBadge(const QString &userID);  // satorino
     void appendSatorinoBadge(const QString &userID);
 

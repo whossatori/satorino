@@ -1230,8 +1230,6 @@ set(SOURCE_FILES
         controllers/flags/SatorinoSuspiciousUsers.hpp
         util/EmotePopupGroups.cpp
         util/EmotePopupGroups.hpp
-        providers/cyex/CyexBadges.cpp
-        providers/cyex/CyexBadges.hpp
         providers/cyextv/CyexTvBadges.cpp
         providers/cyextv/CyexTvBadges.hpp
         providers/cyextv/CyexTvLookup.cpp

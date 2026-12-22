@@ -43,7 +43,6 @@
 #include "providers/bttv/BttvLiveUpdates.hpp"
 #include "providers/chatsen/ChatsenBadges.hpp"
 #include "providers/chatterino/ChatterinoBadges.hpp"
-#include "providers/cyex/CyexBadges.hpp"
 #include "providers/cyextv/CyexTvBadges.hpp"
 #include "providers/dankchat/DankChatBadges.hpp"
 #include "providers/ffz/FfzBadges.hpp"
@@ -229,7 +228,6 @@ Application::Application(Settings &_settings, const Paths &paths,
     , limerinoBadges(new LimerinoBadges)
     , badgeHQBadges(new BadgeHQBadges)
     , moltorinoSupporterBadges(new MoltorinoSupporterBadges)
-    , cyexBadges(new CyexBadges)
     , cyexTvBadges(new CyexTvBadges)
     , satorinoBadges(new SatorinoBadges)
     , repeatedMessageDetector(new RepeatedMessageDetector)
@@ -306,7 +304,6 @@ void Application::initialize(Settings &settings, const Paths &paths)
     this->limerinoBadges->initialize();
     this->badgeHQBadges->initialize();
     this->moltorinoSupporterBadges->initialize();
-    this->cyexBadges->initialize();  // satorino
     this->cyexTvBadges->initialize();  // satorino
     this->satorinoBadges->initialize();
 
@@ -632,11 +629,6 @@ MoltorinoSupporterBadges *Application::getMoltorinoSupporterBadges()
     assert(this->moltorinoSupporterBadges);
 
     return this->moltorinoSupporterBadges.get();
-}
-
-CyexBadges *Application::getCyexBadges()
-{
-    return this->cyexBadges.get();
 }
 
 CyexTvBadges *Application::getCyexTvBadges()

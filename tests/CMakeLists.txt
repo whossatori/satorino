@@ -103,7 +103,7 @@ set(test_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/src/RedeemPin.cpp # satorino: pin tooltip, broadcaster identity and passive star geometry
     ${CMAKE_CURRENT_LIST_DIR}/src/EmotePriority.cpp # satorino: provider order and missing-provider fallback
     ${CMAKE_CURRENT_LIST_DIR}/src/EmotePopupGroups.cpp # satorino: stable popup subsection grouping
-    ${CMAKE_CURRENT_LIST_DIR}/src/CyexBadges.cpp # satorino: Cyex badge catalog, assignments and backoff
+    ${CMAKE_CURRENT_LIST_DIR}/src/CyexTvRendering.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/CyexTvBadges.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/SeventvLoad.cpp # satorino: 7TV startup
     ${CMAKE_CURRENT_LIST_DIR}/src/SatorinoReload.cpp # satorino: manual reload results

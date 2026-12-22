@@ -29,7 +29,6 @@
 #include "providers/bttv/BttvEmotes.hpp"
 #include "providers/chatsen/ChatsenBadges.hpp"
 #include "providers/chatterino/ChatterinoBadges.hpp"
-#include "providers/cyex/CyexBadges.hpp"
 #include "providers/cyextv/CyexTvBadges.hpp"
 #include "providers/colors/ColorProvider.hpp"
 #include "providers/dankchat/DankChatBadges.hpp"
@@ -2331,7 +2330,6 @@ std::pair<MessagePtrMut, HighlightAlert> MessageBuilder::makeIrcMessage(
         builder.appendLimerinoBadges(userID);
         builder.appendHomiesBadges(userID);
         builder.appendFolhinhaBadges(userID);
-        builder.appendCyexBadges(userID);  // satorino
         builder.appendCyexTvBadge(userID);  // satorino
         builder.appendSatorinoBadge(userID);
 
@@ -4097,26 +4095,6 @@ void MessageBuilder::appendMoltorinoBadges(const QString &userID)
     }
 }
 
-void MessageBuilder::appendCyexBadges(const QString &userID)
-{
-    if (!getSettings()->showBadgesCyex || userID.isEmpty())
-    {
-        return;
-    }
-
-    const auto *provider = getApp()->getCyexBadges();
-    if (!provider)
-    {
-        return;
-    }
-
-    for (const auto &badge : provider->getBadges(userID))
-    {
-        this->emplace<BadgeElement>(badge, MessageElementFlag::BadgeCyex);
-        this->message().externalBadges.emplace_back(badge->name.string);
-    }
-}
-
 void MessageBuilder::appendCyexTvBadge(const QString &userID)
 {
     if (!getSettings()->showBadgesCyexTv || userID.isEmpty())
@@ -4433,7 +4411,6 @@ MessagePtr MessageBuilder::makeSelfBadgePreviewMessage(
     builder.appendLimerinoBadges(userId);
     builder.appendHomiesBadges(userId);
     builder.appendFolhinhaBadges(userId);
-    builder.appendCyexBadges(userId);  // satorino
     builder.appendCyexTvBadge(userId);  // satorino
     builder.appendSatorinoBadge(userId);
 

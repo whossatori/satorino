@@ -75,7 +75,7 @@ TEST(SeventvCdn, OnlyExactHttpsOrigin)
          {"https://cdn.7tv.app.example.com/a",
           "https://example.com/?url=cdn.7tv.app", "https://7tv.app/",
           "https://7tv.io/v3/users/twitch/1", "wss://events.7tv.io/v3",
-          "https://api.cyex.app/badge", "https://satorino.satos.cc/badge",
+          "https://api.cyex.tv/v1/cosmetics", "https://satorino.satos.cc/badge",
           "https://other.7tv.app/a", "https://cdn.7tv.app:444/a",
           "https://cdn.7tv.app@cdn.7tv.app/a", "https://user@cdn.7tv.app/a",
           "https://cdn.7tv.app@evil.example/a", "http://cdn.7tv.app/a",

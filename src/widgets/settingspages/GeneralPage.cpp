@@ -1241,10 +1241,7 @@ void GeneralPage::initLayout(GeneralPageView &layout)
         ->setTooltip(
             "Badges for Moltorino supporters, top donors, and developers")
         ->addTo(layout);
-    SettingWidget::checkbox("Cyex", s.showBadgesCyex)
-        ->setTooltip("Badges from Cyex Deck on Twitch")
-        ->addTo(layout);
-    SettingWidget::checkbox("cyex.tv", s.showBadgesCyexTv)
+    SettingWidget::checkbox("Cyex", s.showBadgesCyexTv)
         ->setTooltip("Look up Twitch user IDs in batches for cyex.tv badges.")
         ->addTo(layout);
     SettingWidget::checkbox("Satorino", s.showBadgesSatorino)
