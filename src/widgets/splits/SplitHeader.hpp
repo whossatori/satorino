@@ -35,6 +35,7 @@ public:
     explicit SplitHeader(Split *split);
 
     void setAddButtonVisible(bool value);
+    void updateBannerButton(bool available, bool collapsed);  // satorino
 
     /// Shows the /automod channel filter in the header. Only called once, by
     /// the split that owns the bar.
@@ -50,6 +51,7 @@ public:
     void updateRoomModes();
 
 protected:
+    bool event(QEvent *event) override;  // satorino: fit the banner control
     void scaleChangedEvent(float scale) override;
     void themeChangedEvent() override;
 
@@ -90,6 +92,10 @@ private:
     std::chrono::steady_clock::time_point lastReloadedChannelEmotes_;
     std::chrono::steady_clock::time_point lastReloadedSubEmotes_;
 
+    // satorino: narrow headers expose the same action in the menu.
+    void fitBannerButton();
+    LabelButton *bannerButton_{};
+    bool offerBannerToggle_{};
     DrawnButton *dropdownButton_{};
     Label *titleLabel_{};
 

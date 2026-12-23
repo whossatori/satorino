@@ -100,6 +100,7 @@ public:
     bool perSplitHidePoll() const;
     void setPerSplitHidePoll(bool hide);
     void setPerSplitHideAllBanners(bool hide);
+    void toggleBannerVisibility();  // satorino: temporary, unlike Hide all
     void loadPerSplitBannerHides(bool hidePinned, bool hidePrediction,
                                  bool hidePoll);
 
@@ -212,6 +213,7 @@ private:
     IndirectChannel channel_;
 
     bool moderationMode_{};
+    bool bannersCollapsed_{};  // satorino: local to this split and channel
     bool perSplitHidePinnedMessage_{};
     bool perSplitHidePrediction_{};
     bool perSplitHidePoll_{};

@@ -1413,6 +1413,13 @@ void Split::noteBannerStateChanged(TwitchChannel *channel, int bannerId)
     });
 }
 
+// satorino: leave subscriptions, dismissal keys and persisted filters intact.
+void Split::toggleBannerVisibility()
+{
+    this->bannersCollapsed_ = !this->bannersCollapsed_;
+    this->updateBannerVisibility();
+}
+
 void Split::updateBannerVisibility()
 {
     const bool hasPin = this->pinnedBanner_->hasPinnedMessage() &&
@@ -1434,6 +1441,14 @@ void Split::updateBannerVisibility()
         this->predictionBanner_->setToggleButtonVisible(showToggle && showPred);
         this->pollBanner_->setToggleButtonVisible(showToggle && showPoll);
     };
+
+    // satorino: keep the restore control even after the last banner expires.
+    this->header_->updateBannerButton(activeCount > 0, this->bannersCollapsed_);
+    if (this->bannersCollapsed_)
+    {
+        setVisibility(false, false, false, false);
+        return;
+    }
 
     if (mode == 0 || activeCount <= 1)
     {
@@ -2020,6 +2035,7 @@ void Split::setChannel(IndirectChannel newChannel)
     this->channelSignalHolder_.clear();
     this->input_->setSendWaitStatus("");
 
+    this->bannersCollapsed_ = false;  // satorino: includes Watching changes
     this->channel_ = newChannel;
 
     const bool isAutoMod =
@@ -2064,6 +2080,7 @@ void Split::setChannel(IndirectChannel newChannel)
     {
         this->channelSignalHolder_.managedConnect(
             mc->activeChannelChanged, [this] {
+                this->bannersCollapsed_ = false;  // satorino: new active chat
                 this->updateInputPlaceholder();
                 this->updateChannelConnections();
                 this->wireTwitchBanners(this->twitchOverlayChannel());
@@ -2092,6 +2109,7 @@ void Split::setChannel(IndirectChannel newChannel)
     this->updateChannelConnections();
 
     this->primingBannerState_ = false;
+    this->updateBannerVisibility();  // satorino: also clear on non-Twitch splits
 
     this->indirectChannelChangedConnection_ =
         newChannel.getChannelChanged().connect([this] {

@@ -30,6 +30,7 @@
 #include "providers/twitch/TwitchUser.hpp"
 #include "providers/twitch/TwitchUsers.hpp"
 #include "providers/youtube/YouTubeChannel.hpp"
+#include "singletons/Fonts.hpp"
 #include "singletons/Settings.hpp"
 #include "singletons/StreamerMode.hpp"
 #include "singletons/Theme.hpp"
@@ -955,6 +956,12 @@ void SplitHeader::initializeLayout()
                          this->dropdownButton_->setMenu(this->createMainMenu());
                      });
 
+    // satorino: one temporary visibility switch for all three banners.
+    this->bannerButton_ = new LabelButton({}, this, {0, 0});
+    this->bannerButton_->hide();
+    QObject::connect(this->bannerButton_, &Button::leftClicked, this->split_,
+                     &Split::toggleBannerVisibility);
+
     auto *layout = makeLayout<QHBoxLayout>({
         // follow
         this->followButton_,
@@ -993,6 +1000,7 @@ void SplitHeader::initializeLayout()
         this->chattersButton_,
         this->sendTargetButton_,
         this->youtubeRefreshButton_,
+        this->bannerButton_,
         // dropdown
         this->dropdownButton_,
         // add split
@@ -1190,6 +1198,13 @@ std::unique_ptr<QMenu> SplitHeader::createMainMenu()
                     this->split_, &Split::setFiltersDialog);
     satorino::addChannelHighlightsAction(
         menu.get(), this->split_);  // satorino: channel phrases
+
+    // satorino: retain access when the dedicated button would crowd the title.
+    if (this->offerBannerToggle_ && this->bannerButton_->isHidden())
+    {
+        menu->addAction(this->bannerButton_->toolTip(), this->split_,
+                        &Split::toggleBannerVisibility);
+    }
 
     if (twitchChannel)
     {
@@ -1949,6 +1964,69 @@ void SplitHeader::cycleSendTarget()
     }
 }
 
+// satorino: the arrow points in the direction of the action.
+void SplitHeader::updateBannerButton(bool available, bool collapsed)
+{
+    this->offerBannerToggle_ = available || collapsed;
+    if (this->offerBannerToggle_)
+    {
+        this->bannerButton_->setText(collapsed ? QStringLiteral("\u25BE")
+                                               : QStringLiteral("\u25B4"));
+        const auto action =
+            collapsed ? QStringLiteral("Show pinned messages, predictions and polls")
+                      : QStringLiteral("Hide pinned messages, predictions and polls");
+        this->bannerButton_->setToolTip(action);
+        this->bannerButton_->setAccessibleName(action);
+    }
+    this->fitBannerButton();
+}
+
+void SplitHeader::fitBannerButton()
+{
+    if (!this->offerBannerToggle_)
+    {
+        this->bannerButton_->hide();
+        return;
+    }
+
+    // Budget every other visible control plus the title before taking space.
+    int required = this->bannerButton_->width();
+    for (int i = 0; i < this->layout()->count(); ++i)
+    {
+        auto *item = this->layout()->itemAt(i);
+        if (item->widget() == this->bannerButton_ || item->isEmpty())
+        {
+            continue;
+        }
+        int width = std::max(item->minimumSize().width(), item->sizeHint().width());
+        if (item->widget() == this->titleLabel_)
+        {
+            // Multi-channel labels reserve only their suffix when elidable.
+            if (dynamic_cast<MultiChannel *>(this->split_->getChannel().get()))
+            {
+                const auto metrics = getApp()->getFonts()->getFontMetrics(
+                    this->titleLabel_->getFontStyle(), this->scale());
+                width += qCeil(metrics.horizontalAdvance(this->titleLabel_->getText()));
+            }
+            width = std::max(width, int(90 * this->scale()));
+        }
+        required += width;
+    }
+    this->bannerButton_->setVisible(this->width() >= required);
+}
+
+bool SplitHeader::event(QEvent *event)
+{
+    const bool fit = event->type() == QEvent::Resize ||
+                     event->type() == QEvent::LayoutRequest;
+    const bool handled = BaseWidget::event(event);
+    if (fit && this->bannerButton_ && this->layout())
+    {
+        this->fitBannerButton();
+    }
+    return handled;
+}
+
 void SplitHeader::scaleChangedEvent(float scale)
 {
     int w = int(BUTTON_WIDTH * scale);
@@ -1956,6 +2034,7 @@ void SplitHeader::scaleChangedEvent(float scale)
 
     this->setFixedHeight(w);
     this->dropdownButton_->setFixedWidth(w);
+    this->bannerButton_->setFixedWidth(w);
     this->followButton_->setFixedWidth(w);
     this->manageChannelButton_->setFixedWidth(w);
     this->moderationButton_->setFixedWidth(w);

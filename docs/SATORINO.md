@@ -1142,6 +1142,14 @@ the effective mode both when collecting Twitch names and before publishing
 the grouped list. Never rewrite normal join or part settings. The client's
 own connection acknowledgement is separate.
 
+## Temporary split banner visibility
+
+The split header arrow collapses or restores the current pin, prediction and
+poll together. On narrow splits use the same action in the header menu.
+This is separate from the persistent Banners in this split filters and
+dismissal state. New events do not reopen the banners. A channel change or
+restart resets the temporary switch.
+
 ## Usercard shape
 
 Rounded usercard corners is opt-in under Satorino > Appearance. The native
