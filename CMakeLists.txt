@@ -91,7 +91,7 @@ endif()
 # satorino: renamed from upstream "chatterino". CMake target names are kept
 # stable (chatterino-lib / chatterino) in src/CMakeLists.txt for merge safety.
 project(satorino
-    VERSION 2.5.10
+    VERSION 2.5.11
     DESCRIPTION "Chat client for Twitch"
     HOMEPAGE_URL "https://github.com/whossatori/satorino"
 )
