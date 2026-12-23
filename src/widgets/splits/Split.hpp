@@ -28,6 +28,7 @@ class AutoModReviewBar;
 class ChannelView;
 class MessageView;
 class SplitHeader;
+class TooltipWidget;
 class PinnedMessageBanner;
 class PollBanner;
 class PredictionBanner;
@@ -76,6 +77,7 @@ public:
     IndirectChannel getIndirectChannel() const;
     ChannelPtr getChannel() const;
     ChannelPtr getSelectedChannel() const;
+    TooltipWidget *showLiveTabPreview(const QWidget &tab);
     void setChannel(IndirectChannel newChannel);
 
     void setFilters(const QList<QUuid> ids);

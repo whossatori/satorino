@@ -41,6 +41,7 @@ public:
     void setAutoModReviewBar(AutoModReviewBar *bar);
 
     void updateChannelText();
+    TooltipWidget *showStreamTooltip(const QWidget &anchor);
     void updateIcons();
     void updateSendTargetButton();
     void cycleSendTarget();

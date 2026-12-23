@@ -79,6 +79,10 @@ void SatorinoPage::initLayout(GeneralPageView &layout)
     SettingWidget::checkbox("Show one message when reloading emotes and badges",
                             getSettings()->satorinoOneReloadMessage)
         ->addTo(layout);
+    SettingWidget::checkbox("Show live stream previews on tab hover",
+                            getSettings()->satorinoTabStreamPreview)
+        ->setTooltip("Show the stream header preview without switching tabs.")
+        ->addTo(layout);
     SettingWidget::checkbox("Animated title paint",
                             getSettings()->satorinoAnimatedTitlePaint)
         ->setTooltip("Fill the main window title with the animated satorino "

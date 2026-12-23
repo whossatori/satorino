@@ -13,6 +13,7 @@
 #include <pajlada/signals/signalholder.hpp>
 #include <QColor>
 #include <QMenu>
+#include <QPointer>
 #include <QPropertyAnimation>
 
 #include <memory>
@@ -24,6 +25,7 @@ namespace chatterino {
 inline constexpr int NOTEBOOK_TAB_HEIGHT = 28;
 
 class SplitContainer;
+class TooltipWidget;
 
 class NotebookTab : public Button
 {
@@ -210,6 +212,9 @@ private:
     QAction *alwaysShowAction_;
 
     bool isLive_{};
+    QPointer<TooltipWidget> streamPreview_;
+    void hideStreamPreview();
+    bool showStreamPreview();
     bool isRerun_{};
 
     int growWidth_ = 0;

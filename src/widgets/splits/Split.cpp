@@ -1738,6 +1738,11 @@ ChannelPtr Split::getChannel() const
     return this->channel_.get();
 }
 
+TooltipWidget *Split::showLiveTabPreview(const QWidget &tab)
+{
+    return this->header_->showStreamTooltip(tab);
+}
+
 ChannelPtr Split::getSelectedChannel() const
 {
     ChannelPtr chan = this->channel_.get();

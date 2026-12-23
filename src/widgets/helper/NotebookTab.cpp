@@ -190,6 +190,11 @@ NotebookTab::NotebookTab(Notebook *notebook)
     this->positionChangedAnimation_.setEasingCurve(
         QEasingCurve(QEasingCurve::InCubic));
 
+    getSettings()->satorinoTabStreamPreview.connect(
+        [this] {
+            this->hideStreamPreview();
+        },
+        this->managedConnections_, false);
     getSettings()->showTabCloseButton.connect(
         [this] {
             this->tabSizeChanged();
@@ -961,6 +966,10 @@ bool NotebookTab::setLive(bool isLive)
     if (this->isLive_ != isLive)
     {
         this->isLive_ = isLive;
+        if (!isLive)
+        {
+            this->hideStreamPreview();
+        }
         this->update();
         return true;
     }

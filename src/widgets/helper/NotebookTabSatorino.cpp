@@ -4,9 +4,13 @@
 
 #include "widgets/helper/NotebookTab.hpp"
 
+#include "singletons/Settings.hpp"
+#include "widgets/splits/Split.hpp"
 #include "widgets/splits/SplitContainer.hpp"
+#include "widgets/TooltipWidget.hpp"
 #include "util/SatorinoIndicator.hpp"
 
+#include <QApplication>
 #include <QHelpEvent>
 #include <QPainter>
 #include <QPainterPath>
@@ -124,16 +128,68 @@ void NotebookTab::paintPin(QPainter &painter) const
     painter.restore();
 }
 
+void NotebookTab::hideStreamPreview()
+{
+    if (this->streamPreview_)
+    {
+        this->streamPreview_->hide();
+        this->streamPreview_.clear();
+    }
+}
+
+bool NotebookTab::showStreamPreview()
+{
+    auto *container = dynamic_cast<SplitContainer *>(this->page);
+    if (!container || !getSettings()->satorinoTabStreamPreview ||
+        QApplication::mouseButtons() != Qt::NoButton)
+    {
+        return false;
+    }
+
+    auto *selected = container->getSelectedSplit();
+    if (selected)
+    {
+        this->streamPreview_ = selected->showLiveTabPreview(*this);
+    }
+    if (!this->streamPreview_)
+    {
+        for (auto *split : container->getSplits())
+        {
+            if (split != selected)
+            {
+                this->streamPreview_ = split->showLiveTabPreview(*this);
+                if (this->streamPreview_)
+                {
+                    break;
+                }
+            }
+        }
+    }
+    return !this->streamPreview_.isNull();
+}
+
 bool NotebookTab::event(QEvent *event)
 {
-    if (event->type() == QEvent::ToolTip && this->isPinned())
+    if (event->type() == QEvent::Leave || event->type() == QEvent::Hide ||
+        event->type() == QEvent::MouseButtonPress ||
+        event->type() == QEvent::WindowDeactivate)
+    {
+        this->hideStreamPreview();
+    }
+    if (event->type() == QEvent::ToolTip)
     {
         auto *help = static_cast<QHelpEvent *>(event);
-        if (this->getXRect().contains(help->pos()))
+        this->hideStreamPreview();
+        if (this->isPinned() && this->getXRect().contains(help->pos()))
         {
             QToolTip::showText(help->globalPos(),
                                "Pinned - right-click to unpin", this,
                                this->getXRect());
+            event->accept();
+            return true;
+        }
+        if (this->showStreamPreview())
+        {
             event->accept();
             return true;
         }

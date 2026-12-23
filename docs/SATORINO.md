@@ -1135,6 +1135,16 @@ Inline message layout can look up a channel, so the server now snapshots
 the open channels under the registry mutex and releases it before invoking
 callbacks. The Windows app build and live whisper checks are **NOT RUN**.
 
+## Side tabs and live previews
+
+Ctrl+U hides the whole left or right tab area, including its buttons and
+divider. Press it again to restore the tabs. Top and bottom layouts are unchanged.
+
+**Satorino > Appearance > Show live stream previews on tab hover** defaults
+to on. Hovering a tab uses the selected live split's cached header preview,
+or the first live split when that selection has no preview. The pin icon
+keeps its own tooltip. Disabling tab previews leaves header previews enabled.
+
 ## Cyex Twitch badges
 
 **General → Advanced → Visible badges → Cyex** controls cyex.tv.

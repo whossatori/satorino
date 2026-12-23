@@ -2625,6 +2625,17 @@ void SplitHeader::enterEvent(QEnterEvent *event)
 void SplitHeader::enterEvent(QEvent *event)
 #endif
 {
+    this->showStreamTooltip(*this);
+    BaseWidget::enterEvent(event);
+}
+
+// satorino: reuse the header's cached preview, including its thumbnail.
+TooltipWidget *SplitHeader::showStreamTooltip(const QWidget &anchor)
+{
+    if (&anchor != this && !this->isLive_)
+    {
+        return nullptr;
+    }
     if (!this->tooltipText_.isEmpty())
     {
         this->tooltipWidget_->setOne({nullptr, this->tooltipText_});
@@ -2647,8 +2658,8 @@ void SplitHeader::enterEvent(QEvent *event)
 #endif
 
         auto pos =
-            this->mapToGlobal(this->rect().bottomLeft()) +
-            QPoint((this->width() - this->tooltipWidget_->width()) / 2, 1);
+            anchor.mapToGlobal(anchor.rect().bottomLeft()) +
+            QPoint((anchor.width() - this->tooltipWidget_->width()) / 2, 1);
 
         this->tooltipWidget_->moveTo(pos,
                                      widgets::BoundsChecking::CursorPosition);
@@ -2656,9 +2667,9 @@ void SplitHeader::enterEvent(QEvent *event)
 #ifndef Q_OS_WIN
         this->tooltipWidget_->show();
 #endif
+        return this->tooltipWidget_;
     }
-
-    BaseWidget::enterEvent(event);
+    return nullptr;
 }
 
 void SplitHeader::leaveEvent(QEvent *event)

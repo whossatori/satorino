@@ -70,6 +70,13 @@ protected:
     MockNotebookTab tab;
 };
 
+class TestNotebook : public Notebook
+{
+public:
+    using Notebook::Notebook;
+    using Notebook::setShowTabs;
+};
+
 class NotebookWheelFixture : public ::testing::Test
 {
 protected:
@@ -93,7 +100,7 @@ protected:
     }
 
     MockApplication app;
-    Notebook notebook;
+    TestNotebook notebook;
     NotebookTab *firstTab{};
 };
 
@@ -150,6 +157,24 @@ TEST_F(NotebookTabFixture, DontDowngradeHighlightState)
     EXPECT_EQ(this->tab.highlightState(), HighlightState::Highlighted);
     this->tab.setHighlightState(HighlightState::NewMessage);
     EXPECT_EQ(this->tab.highlightState(), HighlightState::Highlighted);
+}
+
+TEST_F(NotebookWheelFixture, HiddenSideTabsGiveTheChatTheWholeNotebook)
+{
+    auto *page = this->notebook.getSelectedPage();
+    ASSERT_NE(page, nullptr);
+    for (auto side : {NotebookTabLocation::Left, NotebookTabLocation::Right})
+    {
+        this->notebook.setTabLocation(side);
+        this->notebook.setShowTabs(false);
+        EXPECT_TRUE(this->firstTab->isHidden());
+        EXPECT_EQ(page->geometry(), this->notebook.rect());
+        this->notebook.resize(this->notebook.width() + 20, 350);
+        EXPECT_EQ(page->geometry(), this->notebook.rect());
+        this->notebook.setShowTabs(true);
+        EXPECT_FALSE(this->firstTab->isHidden());
+        EXPECT_LT(page->width(), this->notebook.width());
+    }
 }
 
 TEST_F(NotebookWheelFixture, ScrollOnTab)

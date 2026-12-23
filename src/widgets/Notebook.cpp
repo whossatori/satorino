@@ -1030,6 +1030,22 @@ void Notebook::performHorizontalLayout(const LayoutContext &ctx, bool animated)
 
 void Notebook::performVerticalLayout(const LayoutContext &ctx, bool animated)
 {
+    // satorino: hidden side tabs leave the entire notebook to the selected chat.
+    if (!this->showTabs_)
+    {
+        // Normal layouts restore the sizes. Preserve individual visibility settings.
+        for (auto *button : this->customButtons_)
+        {
+            button->setFixedSize(0, 0);
+        }
+        if (this->selectedPage_)
+        {
+            this->selectedPage_->setGeometry(this->rect());
+            this->selectedPage_->raise();
+        }
+        return;
+    }
+
     int x = 0;
     int y = 0;
     int consumedButtonWidths = 0;
@@ -1088,8 +1104,6 @@ void Notebook::performVerticalLayout(const LayoutContext &ctx, bool animated)
 
     y = top;
 
-    // zneix: if we were to remove buttons when tabs are hidden
-    // stuff below to "set page bounds" part should be in conditional statement
     int tabsPerColumn =
         (this->height() - top) / (ctx.tabHeight + ctx.tabSpacer);
     if (tabsPerColumn == 0)  // window hasn't properly rendered yet
@@ -1099,8 +1113,6 @@ void Notebook::performVerticalLayout(const LayoutContext &ctx, bool animated)
     int count = ctx.items.size() + (this->showAddButton_ ? 1 : 0);
     int columnCount = ceil((float)count / tabsPerColumn);
 
-    // only add width of all the tabs if they are not hidden
-    if (this->showTabs_)
     {
         for (int col = 0; col < columnCount; col++)
         {
@@ -1310,6 +1322,10 @@ void Notebook::paintEvent(QPaintEvent *event)
     else if (this->tabLocation_ == NotebookTabLocation::Left ||
              this->tabLocation_ == NotebookTabLocation::Right)
     {
+        if (!this->showTabs_)
+        {
+            return;
+        }
         if (this->visibleButtonCount() > 0)
         {
             if (this->tabLocation_ == NotebookTabLocation::Left)
