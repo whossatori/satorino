@@ -1135,6 +1135,13 @@ Inline message layout can look up a channel, so the server now snapshots
 the open channels under the registry mutex and releases it before invoking
 callbacks. The Windows app build and live whisper checks are **NOT RUN**.
 
+## Usercard shape
+
+Rounded usercard corners is opt-in under Satorino > Appearance. The native
+mask clips all children at a scaled six-pixel radius. Pinning an auto-close
+card keeps the same frame. Keep native decorations on non-frameless X11
+cards and leave Wayland and macOS unchanged.
+
 ## Side tabs and live previews
 
 Ctrl+U hides the whole left or right tab area, including its buttons and

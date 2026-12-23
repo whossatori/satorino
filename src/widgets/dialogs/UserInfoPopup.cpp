@@ -97,6 +97,7 @@
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QPainter>
+#include <QPainterPath>
 #include <QPointer>
 #include <QPushButton>
 #include <QShowEvent>
@@ -1138,6 +1139,28 @@ void unregisterActiveUsercard(UserInfoPopup *popup)
 
 namespace chatterino {
 
+namespace {
+
+// satorino: draw inside the native mask, above children including the grip.
+class UsercardFrame final : public QWidget
+{
+public:
+    using QWidget::QWidget;
+    int radius{};
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(QColor("#999"));
+        painter.drawRoundedRect(QRectF(this->rect()).adjusted(.5, .5, -.5, -.5),
+                                this->radius - .5, this->radius - .5);
+    }
+};
+
+}  // namespace
+
 using namespace literals;
 
 UserInfoPopup::UserInfoPopup(bool closeAutomatically, Split *split)
@@ -1906,6 +1929,11 @@ UserInfoPopup::UserInfoPopup(bool closeAutomatically, Split *split)
                           Qt::AlignRight | Qt::AlignBottom);
     }
 
+    getSettings()->roundedUsercardCorners.connect(
+        [this] {
+            this->updateUsercardCorners();
+        },
+        this->signalHolder_);
     this->installEvents();
     this->updateUsercardStatusIcons();
     std::ignore = this->userStateChanged_.connect([this] {
@@ -1932,8 +1960,50 @@ void UserInfoPopup::themeChangedEvent()
     }
 }
 
+// satorino: mask the entire window without changing drag, pin or resize flags.
+void UserInfoPopup::updateUsercardCorners()
+{
+    const auto platform = QGuiApplication::platformName();
+    const bool supported =
+        (platform == "windows" && (this->closeAutomatically_ ||
+                                   this->hasCustomWindowFrame())) ||
+        (platform == "xcb" && this->closeAutomatically_);
+    if (!getSettings()->roundedUsercardCorners || !supported ||
+        this->isMaximized() || this->size().isEmpty())
+    {
+        if (this->cornerFrame_)
+        {
+            this->clearMask();
+            this->cornerFrame_->hide();
+        }
+        return;
+    }
+
+    const int radius = std::max(1, qRound(6 * this->scale()));
+    QPainterPath path;
+    path.addRoundedRect(QRectF(this->rect()), radius, radius);
+    this->setMask(QRegion(path.toFillPolygon().toPolygon()));
+    if (!this->cornerFrame_)
+    {
+        this->cornerFrame_ = new UsercardFrame(this);
+        this->cornerFrame_->setAttribute(Qt::WA_TransparentForMouseEvents);
+    }
+    static_cast<UsercardFrame *>(this->cornerFrame_)->radius = radius;
+    this->cornerFrame_->setGeometry(this->rect());
+    this->cornerFrame_->raise();
+    this->cornerFrame_->show();
+    this->cornerFrame_->update();
+}
+
+void UserInfoPopup::resizeEvent(QResizeEvent *event)
+{
+    DraggablePopup::resizeEvent(event);
+    this->updateUsercardCorners();
+}
+
 void UserInfoPopup::scaleChangedEvent(float scale)
 {
+    this->updateUsercardCorners();
     this->themeChangedEvent();
 
     if (this->ui_.followButton != nullptr)

@@ -79,6 +79,11 @@ void SatorinoPage::initLayout(GeneralPageView &layout)
     SettingWidget::checkbox("Show one message when reloading emotes and badges",
                             getSettings()->satorinoOneReloadMessage)
         ->addTo(layout);
+    // satorino: usercard window shape.
+    SettingWidget::checkbox("Rounded usercard corners",
+                            getSettings()->roundedUsercardCorners)
+        ->setTooltip("Available on Windows and frameless X11 usercards.")
+        ->addTo(layout);
     SettingWidget::checkbox("Show live stream previews on tab hover",
                             getSettings()->satorinoTabStreamPreview)
         ->setTooltip("Show the stream header preview without switching tabs.")

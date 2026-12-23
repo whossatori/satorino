@@ -1497,6 +1497,9 @@ public:
     QStringSetting satorinoRedeemsState = {"/satorino/redeems/state", "{}"};
     // satorino: group only manual emote and badge reload results.
     BoolSetting satorinoOneReloadMessage = {"/satorino/emotes/oneReloadMessage", true};
+    // satorino: shape only the usercard, never other draggable popups.
+    BoolSetting roundedUsercardCorners = {"/satorino/usercard/roundedCorners",
+                                          false};
     BoolSetting satorinoTabStreamPreview = {"/satorino/tabs/streamPreview", true};
     // satorino: independent of 7TV/account settings; applied live by the label.
     BoolSetting satorinoAnimatedTitlePaint = {"/satorino/title/animatedPaint",

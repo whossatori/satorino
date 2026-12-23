@@ -93,6 +93,7 @@ public:
 protected:
     void themeChangedEvent() override;
     void scaleChangedEvent(float scale) override;
+    void resizeEvent(QResizeEvent *event) override;  // satorino: window mask
     void windowDeactivationEvent() override;
     void keyPressEvent(QKeyEvent *event) override;
 
@@ -276,6 +277,9 @@ private:
     // Pinned status is tracked in DraggablePopup::isPinned_.
     const bool closeAutomatically_;
 
+    // satorino: a mouse-transparent frame above the usercard contents.
+    void updateUsercardCorners();
+    QWidget *cornerFrame_{};
     pajlada::Signals::SignalHolder signalHolder_;
 
     class TimeoutWidget;
