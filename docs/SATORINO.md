@@ -1135,6 +1135,13 @@ Inline message layout can look up a channel, so the server now snapshots
 the open channels under the registry mutex and releases it before invoking
 callbacks. The Windows app build and live whisper checks are **NOT RUN**.
 
+## Joined and parted users
+
+General > Streamer Mode > Hide joined and parted users defaults off. Check
+the effective mode both when collecting Twitch names and before publishing
+the grouped list. Never rewrite normal join or part settings. The client's
+own connection acknowledgement is separate.
+
 ## Usercard shape
 
 Rounded usercard corners is opt-in under Satorino > Appearance. The native

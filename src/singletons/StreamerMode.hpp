@@ -23,6 +23,8 @@ public:
     IStreamerMode &operator=(IStreamerMode &&) = delete;
 
     [[nodiscard]] virtual bool isEnabled() const = 0;
+    // satorino: use the same effective state for manual and automatic modes.
+    [[nodiscard]] bool shouldHideJoinsParts() const;
 
     [[nodiscard]] virtual bool shouldHideModActions() const = 0;
 

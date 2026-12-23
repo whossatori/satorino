@@ -39,6 +39,41 @@ public:
 
 }  // namespace
 
+// satorino: transitions must never modify the ordinary join/part preferences.
+TEST(ChannelChatters, StreamerModeMembershipOverride)
+{
+    class Mode : public DisabledStreamerMode
+    {
+    public:
+        bool enabled{};
+        bool isEnabled() const override
+        {
+            return this->enabled;
+        }
+    };
+    MockApplication app;
+    Mode mode;
+    mode.enabled = true;
+    EXPECT_FALSE(mode.shouldHideJoinsParts());
+    for (bool joins : {false, true})
+    {
+        for (bool parts : {false, true})
+        {
+            app.settings.showJoins = joins;
+            app.settings.showParts = parts;
+            app.settings.streamerModeHideJoinsParts = true;
+            EXPECT_TRUE(mode.shouldHideJoinsParts());
+            mode.enabled = false;
+            EXPECT_FALSE(mode.shouldHideJoinsParts());
+            EXPECT_EQ(app.settings.showJoins.getValue(), joins);
+            EXPECT_EQ(app.settings.showParts.getValue(), parts);
+            mode.enabled = true;
+            app.settings.streamerModeHideJoinsParts = false;
+            EXPECT_FALSE(mode.shouldHideJoinsParts());
+        }
+    }
+}
+
 // Ensure inserting the same user does not increase the size of the stored colors
 TEST(ChannelChatters, insertSameUser)
 {

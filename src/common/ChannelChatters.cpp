@@ -4,11 +4,13 @@
 
 #include "common/ChannelChatters.hpp"
 
+#include "Application.hpp"
 #include "common/Channel.hpp"
 #include "controllers/ignores/IgnoreController.hpp"
 #include "debug/AssertInGuiThread.hpp"
 #include "messages/MessageBuilder.hpp"
 #include "providers/twitch/TwitchAccount.hpp"
+#include "singletons/StreamerMode.hpp"
 
 #include <QColor>
 
@@ -47,6 +49,11 @@ void ChannelChatters::addJoinedUser(const QString &user, bool isMod,
         return;
     }
 
+    // satorino: do not queue names that arrive during streamer mode.
+    if (getApp()->getStreamerMode()->shouldHideJoinsParts())
+    {
+        return;
+    }
     this->joinedUsers_.access()->append(user);
 
     if (!this->joinedUsersMergeQueued_)
@@ -55,6 +62,13 @@ void ChannelChatters::addJoinedUser(const QString &user, bool isMod,
 
         QTimer::singleShot(500, &this->lifetimeGuard_, [this] {
             auto joinedUsers = this->joinedUsers_.access();
+            // satorino: streamer mode can start during the merge delay.
+            if (getApp()->getStreamerMode()->shouldHideJoinsParts())
+            {
+                joinedUsers->clear();
+                this->joinedUsersMergeQueued_ = false;
+                return;
+            }
             joinedUsers->sort();
 
             this->channel_.addMessage(
@@ -85,6 +99,11 @@ void ChannelChatters::addPartedUser(const QString &user, bool isMod,
         return;
     }
 
+    // satorino: do not queue names that arrive during streamer mode.
+    if (getApp()->getStreamerMode()->shouldHideJoinsParts())
+    {
+        return;
+    }
     this->partedUsers_.access()->append(user);
 
     if (!this->partedUsersMergeQueued_)
@@ -93,6 +112,13 @@ void ChannelChatters::addPartedUser(const QString &user, bool isMod,
 
         QTimer::singleShot(500, &this->lifetimeGuard_, [this] {
             auto partedUsers = this->partedUsers_.access();
+            // satorino: streamer mode can start during the merge delay.
+            if (getApp()->getStreamerMode()->shouldHideJoinsParts())
+            {
+                partedUsers->clear();
+                this->partedUsersMergeQueued_ = false;
+                return;
+            }
             partedUsers->sort();
 
             this->channel_.addMessage(

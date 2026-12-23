@@ -225,6 +225,12 @@ bool StreamerMode::isEnabled() const
     return this->private_->isEnabled();
 }
 
+// satorino: never persist a change to either ordinary visibility preference.
+bool IStreamerMode::shouldHideJoinsParts() const
+{
+    return getSettings()->streamerModeHideJoinsParts && this->isEnabled();
+}
+
 bool StreamerMode::shouldHideModActions() const
 {
     return getSettings()->streamerModeHideModActions && this->isEnabled();

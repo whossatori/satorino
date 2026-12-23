@@ -771,6 +771,11 @@ void GeneralPage::initLayout(GeneralPageView &layout)
     SettingWidget::dropdown("Enable Streamer Mode", s.enableStreamerMode)
         ->addTo(layout);
 
+    // satorino: suppress audience membership messages only while streaming.
+    SettingWidget::checkbox("Hide joined and parted users",
+                            s.streamerModeHideJoinsParts)
+        ->addTo(layout);
+
     SettingWidget::checkbox("Hide usercard avatars",
                             s.streamerModeHideUsercardAvatars)
         ->setTooltip("Prevent potentially explicit avatars from showing.")

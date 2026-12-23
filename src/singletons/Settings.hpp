@@ -762,6 +762,9 @@ public:
         "/streamerMode/enabled",
         StreamerModeSetting::DetectStreamingSoftware,
     };
+    // satorino: temporary override, independent of showJoins and showParts.
+    BoolSetting streamerModeHideJoinsParts = {
+        "/satorino/streamerMode/hideJoinsParts", false};
     BoolSetting streamerModeHideUsercardAvatars = {
         "/streamerMode/hideUsercardAvatars", true};
     BoolSetting streamerModeHideLinkThumbnails = {
