@@ -11,6 +11,7 @@
 #include "controllers/filters/lang/Filter.hpp"
 #include "controllers/highlights/HighlightController.hpp"
 #include "controllers/highlights/HighlightResult.hpp"
+#include "controllers/highlights/MentionTabs.hpp"  // satorino
 #include "messages/Link.hpp"
 #include "messages/Message.hpp"
 #include "messages/MessageBuilder.hpp"
@@ -508,11 +509,7 @@ void Connection::onChannelSuspiciousUserMessage(
 
         channel->addMessage(message, MessageContext::Original);
 
-        if (message->flags.has(MessageFlag::ShowInMentions))
-        {
-            getApp()->getTwitch()->getMentionsChannel()->addMessage(
-                message, MessageContext::Original);
-        }
+        satorino::publishMention(message);
     });
 }
 
@@ -646,6 +643,7 @@ void Connection::onChannelFollow(
         {
             msg->flags.set(MessageFlag::Highlighted);
             msg->highlightColor = highlightResult.color;
+            msg->highlightSources = highlightResult.sources;  // satorino
 
             MessageBuilder::triggerHighlights(
                 channel, msg,
@@ -656,6 +654,11 @@ void Connection::onChannelFollow(
         }
 
         channel->addMessage(msg, MessageContext::Original);
+        if (highlighted)
+        {
+            // satorino: follows never show in /mentions, only in custom tabs
+            satorino::publishMention(msg);
+        }
     });
 }
 

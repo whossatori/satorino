@@ -1425,6 +1425,13 @@ MessagePtrMut makeFollowMessage(
 {
     EventSubMessageBuilder builder(channel, time);
     QString text;
+    // satorino: only visible in custom mentions tabs
+    builder.message().channelName = channel->getName();
+    builder
+        .emplace<TextElement>("#" + channel->getName(),
+                              MessageElementFlag::ChannelName,
+                              MessageColor::System)
+        ->setLink({Link::JumpToChannel, channel->getName()});
     builder.appendUser(event.userName, event.userLogin, text);
     builder.emplaceSystemTextAndUpdate("followed the channel.", text);
     builder.setMessageAndSearchText(text);

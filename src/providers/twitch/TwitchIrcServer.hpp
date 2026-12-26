@@ -25,6 +25,10 @@
 
 namespace chatterino {
 
+namespace satorino {
+class MentionTabs;
+}  // namespace satorino
+
 class Settings;
 class Paths;
 class TwitchChannel;
@@ -171,6 +175,7 @@ private:
     const ChannelPtr mentionsChannel;
     const ChannelPtr liveChannel;
     const ChannelPtr automodChannel;
+    const std::shared_ptr<satorino::MentionTabs> mentionTabs;  // satorino
     IndirectChannel watchingChannel;
 
 public:

@@ -3,6 +3,7 @@
 #include "Application.hpp"
 #include "common/Channel.hpp"
 #include "controllers/accounts/AccountController.hpp"
+#include "controllers/highlights/MentionTabs.hpp"  // satorino
 #include "debug/AssertInGuiThread.hpp"
 #include "messages/Message.hpp"
 #include "messages/MessageBuilder.hpp"
@@ -862,9 +863,15 @@ std::pair<MessagePtr, HighlightAlert> AutoModReviewController::publish(
 
     // the highlight decides if a new review goes to /mentions, keep that
     // choice for the rest of its life
-    if (addIfMissing && chatMessage->flags.has(MessageFlag::ShowInMentions))
+    // satorino: or to custom mentions tabs
+    if (addIfMissing)
     {
-        entry.item.shownInMentions = true;
+        const auto route = satorino::mentionRoute(*chatMessage);
+        if (route.mentions || !route.tabs.isEmpty())
+        {
+            entry.item.shownInMentions = route.mentions;
+            entry.item.mentionTabs = route.tabs;
+        }
     }
 
     const auto publishTo = [&](const std::shared_ptr<Channel> &channel,
@@ -890,6 +897,12 @@ std::pair<MessagePtr, HighlightAlert> AutoModReviewController::publish(
     {
         publishTo(getApp()->getTwitch()->getMentionsChannel(), chatMessage,
                   addIfMissing);
+    }
+    for (const auto &tab : entry.item.mentionTabs)
+    {
+        publishTo(getApp()->getTwitch()->getChannelOrEmpty(
+                      satorino::mentionTabChannelName(tab)),
+                  chatMessage, addIfMissing);
     }
 
     return {chatMessage, alert};

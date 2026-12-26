@@ -253,6 +253,9 @@ struct GqlChannelPointReward {
     bool isEnabled = false;
     bool isInStock = false;
     bool isUserInputRequired = false;
+    // satorino: for auto redeem; not cached. 0 means there's no cooldown.
+    int globalCooldownSeconds = 0;
+    QDateTime cooldownExpiresAt;
 };
 
 struct GqlChannelPointRewards {

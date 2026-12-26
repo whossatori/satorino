@@ -2735,8 +2735,10 @@ MessageElementFlags ChannelView::getFlags() const
         {
             flags.set(MessageElementFlag::RepeatedMessageCounter);
         }
-        if (this->underlyingChannel_ ==
-                getApp()->getTwitch()->getMentionsChannel() ||
+        // satorino: by type, so that custom mentions tabs are included
+        if ((this->underlyingChannel_ &&
+             this->underlyingChannel_->getType() ==
+                 Channel::Type::TwitchMentions) ||
             this->underlyingChannel_ ==
                 getApp()->getTwitch()->getLiveChannel() ||
             this->underlyingChannel_ ==
@@ -2754,7 +2756,8 @@ MessageElementFlags ChannelView::getFlags() const
         flags.set(MessageElementFlag::RepeatedMessageCounter);
     }
 
-    if (this->sourceChannel_ == getApp()->getTwitch()->getMentionsChannel() ||
+    if ((this->sourceChannel_ && this->sourceChannel_->getType() ==
+                                     Channel::Type::TwitchMentions) ||
         this->sourceChannel_ == getApp()->getTwitch()->getAutomodChannel())
     {
         flags.set(MessageElementFlag::ChannelName);
@@ -3069,8 +3072,9 @@ void ChannelView::drawMessages(QPainter &painter, const QRegion &area)
         .preferences = messagePreferences,
 
         .canvasWidth = this->width(),
-        .isMentions = this->underlyingChannel_ ==
-                      getApp()->getTwitch()->getMentionsChannel(),
+        .isMentions = this->underlyingChannel_ &&
+                      this->underlyingChannel_->getType() ==
+                          Channel::Type::TwitchMentions,
 
         .y = this->verticalOffset_ -
              static_cast<int>(std::round(

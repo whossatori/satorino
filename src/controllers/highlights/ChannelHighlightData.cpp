@@ -4,6 +4,8 @@
 
 #include "controllers/highlights/ChannelHighlightData.hpp"
 
+#include "controllers/highlights/MentionTabData.hpp"
+
 #include "controllers/highlights/types/MessageHighlight.hpp"
 
 #include <tuple>
@@ -207,6 +209,7 @@ HighlightEvaluation evaluateChannelPhrases(
         {
             result.first = true;
             auto &out = result.second;
+            out.sources = {CHANNEL_PHRASE_SOURCE.toString()};
             out.alert = out.alert || match->alert;
             out.showInMentions = out.showInMentions || match->showInMentions;
             if (out.sound.isEmpty() && match->sound.isValid())
@@ -234,6 +237,7 @@ HighlightEvaluation applyChannelHighlightPriority(
         return global;
     }
     global.first = true;
+    global.second.sources += local.second.sources;
     // An explicitly silent channel match also wins over a global sound.
     global.second.color = local.second.color;
     global.second.sound = local.second.sound;

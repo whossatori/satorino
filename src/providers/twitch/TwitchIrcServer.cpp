@@ -11,6 +11,7 @@
 #include "common/Literals.hpp"
 #include "common/QLogging.hpp"
 #include "controllers/accounts/AccountController.hpp"
+#include "controllers/highlights/MentionTabs.hpp"  // satorino
 #include "messages/Message.hpp"
 #include "messages/MessageBuilder.hpp"
 #include "providers/bttv/BttvEmotes.hpp"
@@ -234,6 +235,7 @@ TwitchIrcServer::TwitchIrcServer()
     , mentionsChannel(new Channel("/mentions", Channel::Type::TwitchMentions))
     , liveChannel(new Channel("/live", Channel::Type::TwitchLive))
     , automodChannel(new Channel("/automod", Channel::Type::TwitchAutomod))
+    , mentionTabs(std::make_shared<satorino::MentionTabs>())
     , watchingChannel(Channel::getEmpty(), Channel::Type::TwitchWatching)
     , readConnection_(
           createTwitchConnectionPool(
@@ -828,6 +830,12 @@ std::shared_ptr<Channel> TwitchIrcServer::getCustomChannel(
         return this->mentionsChannel;
     }
 
+    // satorino: custom mentions tabs
+    if (channelName.startsWith(satorino::MENTION_TAB_PREFIX))
+    {
+        return this->mentionTabs->channel(channelName);
+    }
+
     if (channelName == "/live")
     {
         return this->liveChannel;
@@ -949,6 +957,10 @@ void TwitchIrcServer::forEachChannelAndSpecialChannels(
     func(this->mentionsChannel);
     func(this->liveChannel);
     func(this->automodChannel);
+    for (const auto &channel : this->mentionTabs->channels())
+    {
+        func(channel);  // satorino
+    }
 }
 
 std::shared_ptr<Channel> TwitchIrcServer::getChannelOrEmptyByID(

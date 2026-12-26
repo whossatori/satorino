@@ -6,14 +6,20 @@
 
 #if MOLTORINO_ENABLE_CHANNEL_POINT_REWARDS
 
+#    include "Application.hpp"
+#    include "controllers/accounts/AccountController.hpp"
+#    include "providers/twitch/TwitchAccount.hpp"
+#    include "providers/twitch/TwitchAccountManager.hpp"
 #    include "providers/twitch/TwitchChannel.hpp"
 #    include "singletons/Settings.hpp"
+#    include "util/RedeemAuto.hpp"
 #    include "util/RedeemData.hpp"
 
 #    include <QIcon>
 #    include <QMetaObject>
 #    include <QCursor>
 #    include <QDateTime>
+#    include <QHBoxLayout>
 #    include <QSize>
 #    include <QTimer>
 #    include <QToolButton>
@@ -47,6 +53,13 @@ satorino::RedeemData redeemData()
     return satorino::RedeemData::fromJson(
         getSettings()->satorinoRedeemsState.getValue(),
         QDateTime::currentDateTime());
+}
+
+/// Empty while logged out
+QString currentUserId()
+{
+    const auto account = getApp()->getAccounts()->twitch.getCurrent();
+    return account->isAnon() ? QString{} : account->getUserId();
 }
 
 void saveRedeemData(const satorino::RedeemData &data)
@@ -139,6 +152,16 @@ void ChannelPointsDialog::bindRedeemOptions()
         refresh, this->managedConnections_, false);
     settings->satorinoRedeemsHideCooldown.connect(
         refresh, this->managedConnections_, false);
+    settings->satorinoRedeemsEnableAuto.connect(
+        refresh, this->managedConnections_, false);
+    // Auto redeem turns itself off for rewards without a cooldown.
+    settings->satorinoRedeemsState.connect(
+        [this] {
+            QTimer::singleShot(0, this, [this] {
+                this->refreshAutoRedeemButtons();
+            });
+        },
+        this->managedConnections_, false);
     settings->satorinoRedeemsEnablePinning.connect(
         [this](bool) {
             // No stale flags/cache for one frame when toggled from the GUI.
@@ -192,9 +215,18 @@ bool ChannelPointsDialog::isRedeemPinned(
 void ChannelPointsDialog::addRedeemPinButton(
     const GqlChannelPointReward &reward, std::function<void(bool)> updateStar)
 {
+    if (!getSettings()->satorinoRedeemsEnablePinning.getValue() &&
+        !getSettings()->satorinoRedeemsEnableAuto.getValue())
+        return;
+    // satorino: the pin and the auto redeem star share a centred row.
+    auto *row = new QWidget(this->contentWidget_);
+    auto *rowLayout = new QHBoxLayout(row);
+    rowLayout->setContentsMargins(0, 0, 0, 0);
+    this->contentLayout_->addWidget(row, 0, Qt::AlignHCenter);
+    this->addAutoRedeemButton(reward, row);
     if (!getSettings()->satorinoRedeemsEnablePinning.getValue())
         return;
-    auto *pin = new QToolButton(this->contentWidget_);
+    auto *pin = new QToolButton(row);
     pin->setObjectName("SatorinoRedeemPin");
     pin->setCheckable(true);
     pin->setAutoRaise(true);
@@ -220,7 +252,7 @@ void ChannelPointsDialog::addRedeemPinButton(
             !id.isEmpty() && id.size() <= 128);
     pin->setCursor(ready ? Qt::PointingHandCursor : Qt::ArrowCursor);
     // Same parent/layout pattern as Redeem; this button never calls its action.
-    this->contentLayout_->addWidget(pin, 0, Qt::AlignHCenter);
+    rowLayout->insertWidget(0, pin);
     QObject::connect(
         pin, &QToolButton::clicked, this,
         [this, pin, id, refresh](bool checked) {
@@ -252,11 +284,70 @@ void ChannelPointsDialog::addRedeemPinButton(
         });
 }
 
+void ChannelPointsDialog::addAutoRedeemButton(
+    const GqlChannelPointReward &reward, QWidget *row)
+{
+    if (!getSettings()->satorinoRedeemsEnableAuto.getValue())
+    {
+        return;
+    }
+    auto *star = new QToolButton(row);
+    star->setObjectName("SatorinoAutoRedeem");
+    star->setCheckable(true);
+    star->setAutoRaise(true);
+    star->setMouseTracking(true);  // see the pin
+    star->setFocusPolicy(Qt::StrongFocus);
+    row->layout()->addWidget(star);
+    QObject::connect(
+        star, &QToolButton::clicked, this, [this, reward](bool checked) {
+            const auto key = this->redeemChannelKey();
+            if (getSettings()->satorinoRedeemsEnableAuto.getValue() &&
+                !key.isEmpty() &&
+                (!checked || satorino::autoRedeemSupported(reward)))
+            {
+                auto data = redeemData();
+                data.setAutoRedeemed(key, reward.id, currentUserId(), checked,
+                                     QDateTime::currentDateTime());
+                saveRedeemData(data);
+            }
+            this->refreshAutoRedeemButtons();
+        });
+    this->refreshAutoRedeemButtons();
+}
+
+void ChannelPointsDialog::refreshAutoRedeemButtons()
+{
+    const auto &reward = this->selectedReward_;
+    const auto key = this->redeemChannelKey();
+    const auto userId = currentUserId();
+    const satorino::AutoRedeemButtonState state{
+        .on = redeemData().isAutoRedeemed(key, reward.id, userId),
+        .channelReady = !key.isEmpty() && !userId.isEmpty(),
+        .supported = satorino::autoRedeemSupported(reward),
+        .fresh = !reward.isCached,
+        .once = satorino::autoRedeemsOnce(reward),
+    };
+    for (auto *star : this->contentWidget_->findChildren<QToolButton *>(
+             "SatorinoAutoRedeem"))
+    {
+        sizePin(star, this->scale());
+        const bool enabled = satorino::autoRedeemButtonEnabled(state);
+        star->setChecked(state.on);
+        star->setEnabled(enabled);
+        star->setIcon(satorino::autoRedeemIcon(
+            state.on, star->iconSize().width(), star->devicePixelRatioF()));
+        star->setCursor(enabled ? Qt::PointingHandCursor : Qt::ArrowCursor);
+        star->setToolTip(satorino::autoRedeemTooltip(state));
+        star->setAccessibleName(star->toolTip());
+    }
+}
+
 void ChannelPointsDialog::refreshRedeemPinLayout()
 {
     for (auto *pin :
          this->contentWidget_->findChildren<QToolButton *>("SatorinoRedeemPin"))
         sizePin(pin, this->scale());
+    this->refreshAutoRedeemButtons();
 }
 
 }  // namespace chatterino

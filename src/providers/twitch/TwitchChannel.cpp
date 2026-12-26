@@ -14,6 +14,7 @@
 #include "controllers/accounts/AccountController.hpp"
 #include "controllers/channelpoints/ChannelPointsChartStore.hpp"
 #include "controllers/emotes/EmoteController.hpp"
+#include "controllers/highlights/MentionTabs.hpp"  // satorino
 #include "controllers/notifications/NotificationController.hpp"
 #include "controllers/twitch/LiveController.hpp"
 #include "debug/AssertInGuiThread.hpp"
@@ -3486,21 +3487,7 @@ void TwitchChannel::loadRecentMessages()
             tc->addMessagesAtStart(messages);
             tc->loadingRecentMessages_.clear();
 
-            std::vector<MessagePtr> msgs;
-            for (const auto &msg : messages)
-            {
-                const auto highlighted =
-                    msg->flags.has(MessageFlag::Highlighted);
-                const auto showInMentions =
-                    msg->flags.has(MessageFlag::ShowInMentions);
-                if (highlighted && showInMentions)
-                {
-                    msgs.push_back(msg);
-                }
-            }
-
-            getApp()->getTwitch()->getMentionsChannel()->fillInMissingMessages(
-                msgs);
+            satorino::publishMentionHistory(messages);
         },
         [weak]() {
             auto shared = weak.lock();

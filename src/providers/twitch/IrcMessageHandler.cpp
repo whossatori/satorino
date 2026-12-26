@@ -9,6 +9,7 @@
 #include "common/Common.hpp"
 #include "common/QLogging.hpp"
 #include "controllers/accounts/AccountController.hpp"
+#include "controllers/highlights/MentionTabs.hpp"  // satorino
 #include "controllers/ignores/IgnoreController.hpp"
 #include "messages/Link.hpp"
 #include "messages/Message.hpp"
@@ -824,11 +825,7 @@ void IrcMessageHandler::handleWhisperMessage(Communi::IrcMessage *ircMessage)
     getApp()->getAccounts()->twitch.getCurrent()->addWhisperUser(
         message->loginName);
 
-    if (message->flags.has(MessageFlag::ShowInMentions))
-    {
-        getApp()->getTwitch()->getMentionsChannel()->addMessage(
-            message, MessageContext::Original);
-    }
+    satorino::publishMention(message);
 
     c->addMessage(message, MessageContext::Original);
 
@@ -921,11 +918,9 @@ void IrcMessageHandler::parseUserNoticeMessageInto(Communi::IrcMessage *message,
         addGiftRecipientNotice(sink, *channel, msg, tags, time);
         MessageBuilder::triggerHighlights(channel, alert);
 
-        if (msg->flags.has(MessageFlag::ShowInMentions) &&
-            sink.sinkTraits().has(MessageSinkTrait::AddMentionsToGlobalChannel))
+        if (sink.sinkTraits().has(MessageSinkTrait::AddMentionsToGlobalChannel))
         {
-            getApp()->getTwitch()->getMentionsChannel()->addMessage(
-                msg, MessageContext::Original);
+            satorino::publishMention(msg);
         }
         return;
     }
@@ -1295,7 +1290,7 @@ void IrcMessageHandler::handlePartMessage(Communi::IrcMessage *message)
 void IrcMessageHandler::addMessage(Communi::IrcMessage *message,
                                    MessageSink &sink, TwitchChannel *chan,
                                    const QString &originalContent,
-                                   ITwitchIrcServer &twitch,
+                                   ITwitchIrcServer & /*twitch*/,
                                    AddMessageArgs addArgs)
 {
     assert(chan);
@@ -1503,13 +1498,11 @@ void IrcMessageHandler::addMessage(Communi::IrcMessage *message,
         }
 
         const auto highlighted = msg->flags.has(MessageFlag::Highlighted);
-        const auto showInMentions = msg->flags.has(MessageFlag::ShowInMentions);
 
-        if (highlighted && showInMentions &&
+        if (highlighted &&
             sink.sinkTraits().has(MessageSinkTrait::AddMentionsToGlobalChannel))
         {
-            twitch.getMentionsChannel()->addMessage(msg,
-                                                    MessageContext::Original);
+            satorino::publishMention(msg);
         }
 
         if (msg->flags.has(MessageFlag::SharedMessage))

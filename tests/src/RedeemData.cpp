@@ -298,31 +298,51 @@ TEST(RedeemData, PausedStockAndUnsupportedStatusesAreExplicit)
     EXPECT_FALSE(redeemAvailability(reward("a"), true, false).isEmpty());
 }
 
-TEST(RedeemData, AutoKeyIsReservedAndHasNoEffect)
+TEST(RedeemData, AutoRedeemsSurviveSavingAndOnlyCountForTheirAccount)
 {
     RedeemData data;
+    data.setAutoRedeemed("123", "a", "42", true, NOW);
+    data.setAutoRedeemed("123", "b", "43", true, NOW);
+    data.setAutoRedeemed("123", "c", "", true, NOW);
+    const auto restored = RedeemData::fromJson(data.toJson(), NOW);
+    EXPECT_TRUE(restored.isAutoRedeemed("123", "a", "42"));
+    EXPECT_FALSE(restored.isAutoRedeemed("123", "a", "43"));
+    EXPECT_FALSE(restored.isAutoRedeemed("123", "a", ""));
+    EXPECT_FALSE(restored.isAutoRedeemed("123", "c", ""));
+    EXPECT_FALSE(restored.isPinned("123", "a"));
+    EXPECT_EQ(restored.autoRedeems("42"),
+              (QMap<QString, QStringList>{{"123", {"a"}}}));
+    EXPECT_TRUE(restored.autoRedeems("").isEmpty());
+}
+
+TEST(RedeemData, AutoRedeemsTurnOffAndIgnoreInvalidEntries)
+{
+    RedeemData data;
+    data.setAutoRedeemed("123", "a", "42", true, NOW);
+    data.setAutoRedeemed("123", "a", "42", false, NOW);
+    EXPECT_TRUE(data.autoRedeems("42").isEmpty());
+
     data.merge("123", {reward("a")}, true, true, NOW);
     auto root = json(data);
     auto channels = root.value("channels").toObject();
     auto channel = channels.value("123").toObject();
-    EXPECT_TRUE(channel.value("auto").toObject().isEmpty());
-    channel.insert("auto", QJsonObject{{"a", true}});
+    channel.insert("auto", QJsonObject{{"a", true}, {"b", "nobody"}});
     channels.insert("123", channel);
     root.insert("channels", channels);
-    auto restored = RedeemData::fromJson(
+    const auto restored = RedeemData::fromJson(
         QString::fromUtf8(QJsonDocument(root).toJson()), NOW);
-    EXPECT_FALSE(restored.isPinned("123", "a"));
-    const auto cached = restored.cached("123");
-    ASSERT_EQ(cached.size(), 1);
-    EXPECT_TRUE(cached[0].isCached);
-    EXPECT_TRUE(json(restored)
-                    .value("channels")
-                    .toObject()
-                    .value("123")
-                    .toObject()
-                    .value("auto")
-                    .toObject()
-                    .isEmpty());
+    EXPECT_FALSE(restored.isAutoRedeemed("123", "a", "42"));
+    EXPECT_FALSE(restored.isAutoRedeemed("123", "b", "nobody"));
+}
+
+TEST(RedeemData, AutoRedeemsOfDeletedRewardsArePruned)
+{
+    RedeemData data;
+    data.setAutoRedeemed("123", "gone", "42", true, NOW);
+    data.setAutoRedeemed("123", "a", "42", true, NOW);
+    data.merge("123", {reward("a")}, true, true, NOW);
+    EXPECT_FALSE(data.isAutoRedeemed("123", "gone", "42"));
+    EXPECT_TRUE(data.isAutoRedeemed("123", "a", "42"));
 }
 
 TEST(RedeemData, CacheEvictionPreservesPinPreferences)

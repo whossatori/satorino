@@ -464,6 +464,7 @@ HighlightAlert processHighlights(KickMessageBuilder &builder,
     // This message triggered one or more highlights, act upon the highlight result
     builder->flags.set(MessageFlag::Highlighted);
     builder->highlightColor = highlightResult.color;
+    builder->highlightSources = highlightResult.sources;  // satorino
     if (highlightResult.showInMentions)
     {
         builder->flags.set(MessageFlag::ShowInMentions);

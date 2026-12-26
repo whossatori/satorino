@@ -3,6 +3,7 @@
 #include "Application.hpp"
 #include "common/QLogging.hpp"
 #include "controllers/accounts/AccountController.hpp"
+#include "controllers/highlights/MentionTabs.hpp"  // satorino
 #include "messages/MessageBuilder.hpp"
 #include "providers/kick/KickAccount.hpp"
 #include "providers/kick/KickApi.hpp"
@@ -254,12 +255,10 @@ void KickChatServer::onChatMessage(KickChannel *channel, BoostJsonObject data)
         }
 
         const auto highlighted = msg->flags.has(MessageFlag::Highlighted);
-        const auto showInMentions = msg->flags.has(MessageFlag::ShowInMentions);
 
-        if (highlighted && showInMentions)
+        if (highlighted)
         {
-            getApp()->getTwitch()->getMentionsChannel()->addMessage(
-                msg, MessageContext::Original);
+            satorino::publishMention(msg);
         }
         channel->addMessage(msg, MessageContext::Original);
     }

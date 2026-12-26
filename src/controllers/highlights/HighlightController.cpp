@@ -9,6 +9,7 @@
 #include "controllers/accounts/AccountController.hpp"
 #include "controllers/highlights/HighlightCheck.hpp"
 #include "controllers/highlights/HighlightResult.hpp"
+#include "controllers/highlights/MentionTabs.hpp"  // satorino
 #include "controllers/highlights/types/AnyHighlight.hpp"
 #include "controllers/highlights/types/Common.hpp"
 #include "controllers/highlights/types/LowTrustUserHighlight.hpp"
@@ -48,12 +49,14 @@ bool rebuildSharedHighlights(Settings &settings,
             highlights::SubscribedThreadHighlight::ID;
 
         std::visit(
-            [&checks](auto &&h) {
+            [&checks, &highlight](auto &&h) {
                 // buildCheck may return an empty function if its parameters were invalid (e.g. if a badge highlight has an invalid badge)
                 auto check = h.buildCheck();
                 if (check)
                 {
-                    checks.emplace_back(std::move(check));
+                    // satorino: remember what matched for custom mentions tabs.
+                    checks.emplace_back(satorino::withMentionSources(
+                        std::move(check), highlight));
                 }
             },
             highlight);
@@ -123,6 +126,7 @@ std::pair<bool, HighlightResult> HighlightController::check(
         if (auto checkResult = check(params))
         {
             highlighted = true;
+            result.sources += checkResult->sources;  // satorino
 
             if (checkResult->alert)
             {
@@ -159,11 +163,8 @@ std::pair<bool, HighlightResult> HighlightController::check(
                 }
             }
 
-            if (result.full())
-            {
-                // The final highlight result does not have room to add any more parameters, early out
-                break;
-            }
+            // satorino: no early out for full results, the remaining sources
+            // decide on the mentions tab.
         }
     }
 

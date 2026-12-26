@@ -1071,6 +1071,15 @@ GqlChannelPointReward channelPointRewardFromObject(const QJsonObject &obj,
     // satorino: retain the existing pause field for an accurate availability label.
     reward.isPaused = obj.value("isPaused").toBool(false);
     reward.isUserInputRequired = obj.value("isUserInputRequired").toBool(false);
+    // satorino: cooldown state for auto redeem.
+    const auto cooldown = obj.value("globalCooldownSetting").toObject();
+    if (cooldown.value("isEnabled").toBool(false))
+    {
+        reward.globalCooldownSeconds =
+            cooldown.value("globalCooldownSeconds").toInt(0);
+    }
+    reward.cooldownExpiresAt = QDateTime::fromString(
+        obj.value("cooldownExpiresAt").toString(), Qt::ISODateWithMs);
     return reward;
 }
 

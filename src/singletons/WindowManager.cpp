@@ -10,6 +10,7 @@
 #include "common/QLogging.hpp"
 #include "controllers/flags/SatorinoSuspiciousUsers.hpp"  // satorino: native status relayout
 #include "controllers/raids/SatorinoRaidController.hpp"  // satorino: outgoing raid tabs
+#include "controllers/redeems/SatorinoAutoRedeem.hpp"  // satorino
 #ifndef Q_OS_MACOS
 #    include "controllers/tray/TrayController.hpp"
 #endif
@@ -878,6 +879,8 @@ void WindowManager::initialize()
     }
     this->satorinoRaids_ =
         std::make_unique<satorino::RaidController>(*this);  // satorino
+    // satorino: starred channel point rewards; owned by this object
+    new satorino::AutoRedeemController(this);
 }
 
 // satorino: context-guarded shared raid-feed delivery.

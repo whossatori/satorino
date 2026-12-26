@@ -2,6 +2,7 @@
 
 #include "Application.hpp"
 #include "common/QLogging.hpp"
+#include "controllers/highlights/MentionTabs.hpp"  // satorino
 #include "messages/Message.hpp"
 #include "messages/MessageBuilder.hpp"
 #include "messages/MessageElement.hpp"
@@ -425,11 +426,9 @@ void YouTubeChannel::poll()
                     MessageBuilder::triggerHighlights(self.get(), msg,
                                                       highlight);
 
-                    if (msg->flags.has(MessageFlag::Highlighted) &&
-                        msg->flags.has(MessageFlag::ShowInMentions))
+                    if (msg->flags.has(MessageFlag::Highlighted))
                     {
-                        getApp()->getTwitch()->getMentionsChannel()->addMessage(
-                            msg, MessageContext::Original);
+                        satorino::publishMention(msg);
                     }
                 }
 

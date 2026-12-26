@@ -37,6 +37,8 @@ struct CachedRedeem {
 
 struct ChannelRedeems {
     QStringList pins;
+    // Reward ID to the Twitch user ID that turned auto redeem on.
+    QMap<QString, QString> autoRedeems;
     QVector<CachedRedeem> cache;
     QDateTime lastUsed;
 };
@@ -48,12 +50,22 @@ public:
     static constexpr int MAX_CHANNELS = 32;
     static constexpr int MAX_REWARDS = 128;
     static constexpr int CACHE_DAYS = 30;
+    static constexpr int MAX_AUTO_REDEEMS = 32;
 
     static RedeemData fromJson(const QString &json, const QDateTime &now);
     QString toJson() const;
     bool isPinned(const QString &channelId, const QString &rewardId) const;
     void setPinned(const QString &channelId, const QString &rewardId,
                    bool pinned, const QDateTime &now);
+    // Auto redeem spends points, so it only counts for the account it was
+    // turned on with.
+    bool isAutoRedeemed(const QString &channelId, const QString &rewardId,
+                        const QString &userId) const;
+    void setAutoRedeemed(const QString &channelId, const QString &rewardId,
+                         const QString &userId, bool enabled,
+                         const QDateTime &now);
+    /// Reward IDs by channel ID
+    QMap<QString, QStringList> autoRedeems(const QString &userId) const;
     QVector<GqlChannelPointReward> ordered(
         const QString &channelId, QVector<GqlChannelPointReward> rewards,
         bool enablePinning = true) const;

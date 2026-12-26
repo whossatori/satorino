@@ -1436,9 +1436,16 @@ public:
     ChatterinoSetting<QStringList> satorinoEmotePriority = {
         "/satorino/emotes/priority", {}};
 
+    // satorino: custom mentions tabs, see MentionTabData.hpp
+    BoolSetting satorinoMentionTabsEnabled = {"/satorino/mentions/tabsEnabled",
+                                              true};
+    BoolSetting satorinoMentionsOnlyUser = {"/satorino/mentions/onlyUser",
+                                            true};
+    QStringSetting satorinoMentionTabs = {"/satorino/mentions/tabs", ""};
+
     // satorino: single-row scrolling for user-managed horizontal tabs.
     BoolSetting satorinoTabScroll = {"/satorino/tabs/scrollEnabled", false};
-    // satorino: per-user redeem presentation options; no automatic actions.
+    // satorino: per-user redeem presentation options.
     BoolSetting satorinoRedeemsShowDisabled = {"/satorino/redeems/showDisabled",
                                                false};
     BoolSetting satorinoRedeemsShowPaused = {"/satorino/redeems/showPaused",
@@ -1449,6 +1456,9 @@ public:
                                                false};
     BoolSetting satorinoRedeemsEnablePinning = {
         "/satorino/redeems/enablePinning", true};
+    // satorino: master switch; nothing is redeemed without a reward's star.
+    BoolSetting satorinoRedeemsEnableAuto = {"/satorino/redeems/enableAuto",
+                                             true};
     // satorino: versioned local room/user flags, independent of Twitch moderation.
     BoolSetting satorinoFlagsEnabled = {"/satorino/flags/enabled",
                                         satorino::FLAGS_ENABLED_DEFAULT};
@@ -1493,7 +1503,7 @@ public:
                                              ""};
     QStringSetting satorinoLiveDiscordUserId = {"/satorino/live/discordUserId",
                                                 ""};
-    // satorino: versioned JSON pins/cache by Twitch room ID; auto key reserved only.
+    // satorino: versioned JSON pins, auto redeems and cache by Twitch room ID.
     QStringSetting satorinoRedeemsState = {"/satorino/redeems/state", "{}"};
     // satorino: group only manual emote and badge reload results.
     BoolSetting satorinoOneReloadMessage = {"/satorino/emotes/oneReloadMessage", true};

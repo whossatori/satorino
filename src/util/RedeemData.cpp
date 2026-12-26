@@ -113,6 +113,17 @@ RedeemData RedeemData::fromJson(const QString &json, const QDateTime &now)
                 channel.pins.push_back(id);
             }
         }
+        const auto autoRedeems = obj.value("auto").toObject();
+        for (auto entry = autoRedeems.begin(); entry != autoRedeems.end();
+             ++entry)
+        {
+            if (validId(entry.key()) && validChannel(entry.value().toString()) &&
+                channel.autoRedeems.size() < MAX_AUTO_REDEEMS)
+            {
+                channel.autoRedeems.insert(entry.key(),
+                                           entry.value().toString());
+            }
+        }
         QSet<QString> seen;
         for (const auto &value : obj.value("cache").toArray())
         {
@@ -145,14 +156,19 @@ QString RedeemData::toJson() const
         {
             cache.append(rewardJson(entry));
         }
+        QJsonObject autoRedeems;
+        for (auto entry = it->autoRedeems.begin();
+             entry != it->autoRedeems.end(); ++entry)
+        {
+            autoRedeems.insert(entry.key(), entry.value());
+        }
         channels.insert(
             it.key(),
             QJsonObject{
                 {"pins", QJsonArray::fromStringList(it->pins)},
                 {"cache", cache},
                 {"used", it->lastUsed.toString(Qt::ISODateWithMs)},
-                // Reserved schema only: no star UI, scheduling or auto-redemption.
-                {"auto", QJsonObject{}}});
+                {"auto", autoRedeems}});
     }
     return QString::fromUtf8(
         QJsonDocument(QJsonObject{{"version", 1}, {"channels", channels}})
@@ -180,7 +196,7 @@ void RedeemData::trim(const QDateTime &now)
             cache.resize(MAX_REWARDS);
         }
     }
-    // Cache eviction must never silently discard the user's pin preferences.
+    // Cache eviction must never silently discard the user's preferences.
     int cachedChannels = 0;
     for (auto it = this->channels_.begin(); it != this->channels_.end();)
     {
@@ -188,7 +204,8 @@ void RedeemData::trim(const QDateTime &now)
         {
             ++cachedChannels;
         }
-        if (it->cache.isEmpty() && it->pins.isEmpty())
+        if (it->cache.isEmpty() && it->pins.isEmpty() &&
+            it->autoRedeems.isEmpty())
         {
             it = this->channels_.erase(it);
         }
@@ -210,7 +227,7 @@ void RedeemData::trim(const QDateTime &now)
             }
         }
         oldest->cache.clear();
-        if (oldest->pins.isEmpty())
+        if (oldest->pins.isEmpty() && oldest->autoRedeems.isEmpty())
         {
             this->channels_.erase(oldest);
         }
@@ -244,6 +261,51 @@ void RedeemData::setPinned(const QString &channelId, const QString &rewardId,
         channel.pins.push_back(rewardId);
     }
     this->trim(now);
+}
+
+bool RedeemData::isAutoRedeemed(const QString &channelId,
+                                const QString &rewardId,
+                                const QString &userId) const
+{
+    const auto it = this->channels_.constFind(channelId);
+    return !userId.isEmpty() && it != this->channels_.constEnd() &&
+           it->autoRedeems.value(rewardId) == userId;
+}
+
+void RedeemData::setAutoRedeemed(const QString &channelId,
+                                 const QString &rewardId, const QString &userId,
+                                 bool enabled, const QDateTime &now)
+{
+    if (!validChannel(channelId) || !validId(rewardId) || !validChannel(userId))
+    {
+        return;
+    }
+    auto &channel = this->channels_[channelId];
+    channel.lastUsed = now;
+    if (!enabled)
+    {
+        channel.autoRedeems.remove(rewardId);
+    }
+    else if (channel.autoRedeems.contains(rewardId) ||
+             channel.autoRedeems.size() < MAX_AUTO_REDEEMS)
+    {
+        channel.autoRedeems.insert(rewardId, userId);
+    }
+    this->trim(now);
+}
+
+QMap<QString, QStringList> RedeemData::autoRedeems(const QString &userId) const
+{
+    QMap<QString, QStringList> result;
+    for (auto it = this->channels_.begin(); it != this->channels_.end(); ++it)
+    {
+        const auto rewards = it->autoRedeems.keys(userId);
+        if (!userId.isEmpty() && !rewards.isEmpty())
+        {
+            result.insert(it.key(), rewards);
+        }
+    }
+    return result;
 }
 
 QVector<GqlChannelPointReward> RedeemData::ordered(
@@ -349,6 +411,9 @@ QVector<GqlChannelPointReward> RedeemData::merge(
                                return !pinIds.contains(id);
                            }),
             channel.pins.end());
+        channel.autoRedeems.removeIf([&](QMap<QString, QString>::iterator it) {
+            return !ids.contains(it.key());
+        });
     }
     for (const auto &entry : channel.cache)
     {

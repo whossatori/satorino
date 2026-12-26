@@ -72,6 +72,7 @@ struct Message {
     int pendingSevenTVIndex = -1;  // satorino: late badge insertion point
 
     std::shared_ptr<QColor> highlightColor;
+    QStringList highlightSources;  // satorino: for custom mentions tabs
 
     /// Ranges of messageText to mark when painted, only set for AutoMod
     /// held messages

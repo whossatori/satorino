@@ -60,7 +60,7 @@ private:
     void refreshHeader();
     void refreshStyle();
     void reloadRewards(bool force);
-    // satorino: presentation/cache/preferences only; redemption stays manual.
+    // satorino: presentation/cache/preferences only; see SatorinoAutoRedeem.
     void loadCachedRedeems();
     void bindRedeemOptions();
     void mergeRedeems(const GqlChannelPointRewards &snapshot);
@@ -69,6 +69,9 @@ private:
     // satorino: regular content-layout button; no preview children or overlays.
     void addRedeemPinButton(const GqlChannelPointReward &reward,
                             std::function<void(bool)> updateStar);
+    void addAutoRedeemButton(const GqlChannelPointReward &reward,
+                             QWidget *row);
+    void refreshAutoRedeemButtons();
     bool isRedeemPinned(const GqlChannelPointReward &reward) const;
     void refreshRedeemPinLayout();
     QString redeemChannelKey() const;

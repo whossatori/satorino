@@ -9,6 +9,7 @@
 #include "Application.hpp"  // satorino: GUI status snapshot
 #include "singletons/WindowManager.hpp"
 #include "util/SeventvCdn.hpp"
+#include "widgets/dialogs/MentionTabsDialog.hpp"
 #include "widgets/settingspages/GeneralPageView.hpp"
 #include "widgets/settingspages/SettingWidget.hpp"
 
@@ -234,6 +235,31 @@ void SatorinoPage::initLayout(GeneralPageView &layout)
         ->setTooltip("Choose how Twitch community gift batches appear in chat.")
         ->addKeywords({"Twitch", "gifted subs", "compress", "recipients"})
         ->addTo(layout);
+    layout.addTitle("Mentions tabs");
+    layout.addDescription(
+        "Collect badge, phrase, user, filter and other highlights in their own "
+        "splits instead of /mentions. Open one from the channel picker, under "
+        "Mentions.");
+    SettingWidget::checkbox("Enable custom mentions tabs",
+                            getSettings()->satorinoMentionTabsEnabled)
+        ->setTooltip("When off, every highlight goes to /mentions again.")
+        ->addKeywords({"mentions", "highlights", "badge", "filter", "tab"})
+        ->addTo(layout);
+    SettingWidget::checkbox("Only keep mentions of you in /mentions",
+                            getSettings()->satorinoMentionsOnlyUser)
+        ->conditionallyEnabledBy(getSettings()->satorinoMentionTabsEnabled)
+        ->setTooltip("Once you have a custom tab, /mentions only shows your "
+                     "username and replies to you. Highlights that aren't in "
+                     "any tab still show in chat. When off, those go to "
+                     "/mentions as well.")
+        ->addKeywords({"mentions", "highlights", "ping"})
+        ->addTo(layout);
+    layout.addButton("Manage mentions tabs...", [this] {
+        auto *dialog = new MentionTabsDialog(this);
+        dialog->setAttribute(Qt::WA_DeleteOnClose);
+        dialog->show();
+    });
+
     layout.addTitle("Channel point redeems");
     const QStringList keywords{"channel points", "rewards", "redeems",
                                "Twitch"};
@@ -269,6 +295,15 @@ void SatorinoPage::initLayout(GeneralPageView &layout)
                      "its preview. Turning pinning off keeps your saved pins.")
         ->addKeywords(keywords)
         ->addKeywords({"pin", "pinning"})
+        ->addTo(layout);
+    SettingWidget::checkbox("Enable auto redeem",
+                            getSettings()->satorinoRedeemsEnableAuto)
+        ->setTooltip("Select a reward and click the star next to its pin to "
+                     "redeem it as soon as it's available. Rewards without a "
+                     "cooldown are redeemed once. This spends your channel "
+                     "points without asking again, while the channel is open.")
+        ->addKeywords(keywords)
+        ->addKeywords({"auto", "automatic", "star"})
         ->addTo(layout);
     // satorino: opt-in outgoing raid tabs, with one dependent switch option.
     layout.addTitle("Raids");

@@ -6,6 +6,7 @@
 
 #include "Application.hpp"
 #include "common/QLogging.hpp"
+#include "controllers/highlights/MentionTabData.hpp"  // satorino
 #include "debug/AssertInGuiThread.hpp"
 #include "providers/kick/KickChatServer.hpp"
 #include "providers/twitch/TwitchIrcServer.hpp"
@@ -267,6 +268,14 @@ IndirectChannel SplitDescriptor::decodeChannel() const
         case Channel::Type::Twitch:
             return twitchChannel();
         case Channel::Type::TwitchMentions:
+            // satorino: custom mentions tabs have their own channel name.
+            if (const auto id = satorino::mentionTabIdFromChannel(
+                    this->channelName_);
+                !id.isEmpty())
+            {
+                return getApp()->getTwitch()->getChannelOrEmpty(
+                    satorino::mentionTabChannelName(id));
+            }
             return getApp()->getTwitch()->getMentionsChannel();
         case Channel::Type::TwitchWatching:
             return getApp()->getTwitch()->getWatchingChannel();
@@ -354,9 +363,18 @@ void SplitDescriptor::setChannel(const IndirectChannel &chan)
         }
         break;
 
+        case Channel::Type::TwitchMentions: {
+            // satorino: only custom mentions tabs need their name.
+            if (const auto name = chan.get()->getName();
+                !satorino::mentionTabIdFromChannel(name).isEmpty())
+            {
+                this->channelName_ = name;
+            }
+        }
+        break;
+
         case Channel::Type::TwitchWhispers:
         case Channel::Type::TwitchWatching:
-        case Channel::Type::TwitchMentions:
         case Channel::Type::TwitchLive:
         case Channel::Type::TwitchAutomod:
 

@@ -6,6 +6,7 @@
 
 #include <QColor>
 #include <QStringList>
+#include <QStringList>
 #include <QUrl>
 
 #include <memory>
@@ -37,6 +38,10 @@ struct HighlightResult {
      * @brief true if highlight should show message in the /mentions split
      **/
     bool showInMentions{false};
+
+    /// satorino: what matched, see MentionTabs.hpp. Not a side-effect, so it's
+    /// ignored when comparing results.
+    QStringList sources{};
 
     bool operator==(const HighlightResult &other) const;
     bool operator!=(const HighlightResult &other) const;

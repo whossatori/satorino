@@ -13,6 +13,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QPushButton>
 #include <QRadioButton>
 
 #include <optional>
@@ -82,6 +83,9 @@ private:
 
         detail::AutoCheckedRadioButton *mentions;
         QLabel *mentionsLabel;
+        // satorino: /mentions or a custom tab
+        QComboBox *mentionsTab;
+        QPushButton *mentionsManage;
 
         detail::AutoCheckedRadioButton *watching;
         QLabel *watchingLabel;
@@ -108,6 +112,9 @@ private:
         QWidget *youtubePage;
         QWidget *multiPage;
     } ui_{};
+
+    // satorino: fills the list of mentions tabs and selects one by ID
+    void refreshMentionTabs(const QString &selectedId);
 
     EventFilter tabFilter_;
 

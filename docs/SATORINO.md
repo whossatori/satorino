@@ -578,7 +578,8 @@ be reconstructed, and offline deletions may remain cached until refresh/expiry.
 Each reward has a separate pin button. Pins sort first in pin order, with the
 existing cost/title ordering retained for other rewards. JSON reads tolerate
 missing/malformed data. The per-channel auto object is reserved for future
-per-reward flags, always empty and ignored; there is no star UI or automation.
+per-reward flags, always empty and ignored; there is no star UI or automation
+(superseded, see "Auto redeem").
 The existing manual redemption requests and auth path are unchanged.
 
 New widgets/dialogs/ChannelPointsDialogSatorino.cpp holds persistence/UI hooks.
@@ -1630,6 +1631,47 @@ only URL paint and badge assets to bounded retries on the selected CDN.
 Manual channel refresh re-arms up to 1024 exhausted transient image
 failures for the next use. Late badges are visual only. Filters and
 serialized messages keep their original arrival-time badge snapshot.
+
+## Auto redeem
+
+The star next to a reward's pin redeems it as soon as it's available. The main
+switch is Settings -> satorino -> Channel point redeems -> Enable auto redeem
+(`/satorino/redeems/enableAuto`, on by default; nothing happens without a star).
+
+- Only custom rewards that cost points and need no message are supported.
+- Without a cooldown the reward is redeemed once. The star turns off *before*
+  the request, so a lost answer can't cause a second redemption. It turns back
+  on only if Twitch itself refused.
+- With a cooldown it's redeemed after every cooldown, never earlier.
+- It only runs while the channel is open. One request runs per channel at a
+  time, with fresh data. Checks happen every minute while live, every ten
+  minutes while offline and right when a known cooldown ends.
+- Three refusals in a row turn the star off. Every redemption, and every star
+  that turns off, leaves a system message in the channel.
+- Stars are saved per Twitch account in the `auto` object of
+  `/satorino/redeems/state`.
+
+`util/RedeemAuto` has the decisions, `controllers/redeems/SatorinoAutoRedeem`
+the timer and requests.
+
+## Custom mentions tabs
+
+Settings -> satorino -> Mentions tabs (or the channel picker, under Mentions)
+creates tabs that collect chosen highlights: phrases, badges, users, filters or
+built-in ones, as a whole or one by one.
+
+- A message in a custom tab isn't added to `/mentions`.
+- A message that mentions the user, or replies to them, stays in `/mentions`
+  only, unless a tab includes "yourusername" or "subscribedthread".
+- With "Only keep mentions of you in /mentions" (default), highlights that are
+  in no tab stay in chat only. This starts once there's a custom tab.
+- Without any tab, or with the feature off, `/mentions` works like upstream.
+
+Tabs are `TwitchMentions` channels named `/mentions-<id>`, so views, replies and
+logs treat them like `/mentions`. Compare channel types, not
+`getMentionsChannel()`. `HighlightResult::sources` lists everything that
+matched, so `HighlightController::check` has no early exit. New code that adds
+to `/mentions` must use `satorino::publishMention`.
 
 ## 7TV image CDN
 

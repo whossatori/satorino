@@ -119,6 +119,7 @@ struct ReviewItem {
 
     bool actionsAllowed = true;
     bool shownInMentions = false;
+    QStringList mentionTabs;  // satorino: IDs of custom mentions tabs
     bool secondaryInProgress = false;
     bool secondaryFailed = false;
     ReviewAction secondaryAction = ReviewAction::None;

@@ -1192,6 +1192,12 @@ set(SOURCE_FILES
         controllers/highlights/ChannelHighlights.hpp
         controllers/highlights/ChannelHighlightModel.cpp
         controllers/highlights/ChannelHighlightModel.hpp
+        controllers/highlights/MentionTabData.cpp
+        controllers/highlights/MentionTabData.hpp
+        controllers/highlights/MentionTabs.cpp
+        controllers/highlights/MentionTabs.hpp
+        widgets/dialogs/MentionTabsDialog.cpp
+        widgets/dialogs/MentionTabsDialog.hpp
         widgets/dialogs/ChannelHighlightsDialog.cpp
         widgets/dialogs/ChannelHighlightsDialog.hpp
         util/MentionReply.cpp
@@ -1199,6 +1205,10 @@ set(SOURCE_FILES
         widgets/splits/SplitInputSatorino.cpp
         util/RedeemData.cpp
         util/RedeemData.hpp
+        util/RedeemAuto.cpp
+        util/RedeemAuto.hpp
+        controllers/redeems/SatorinoAutoRedeem.cpp
+        controllers/redeems/SatorinoAutoRedeem.hpp
         util/RedeemPin.cpp
         util/RedeemPin.hpp
         widgets/dialogs/ChannelPointsDialogSatorino.cpp

@@ -5,15 +5,18 @@
 #include "widgets/dialogs/SelectChannelDialog.hpp"
 
 #include "Application.hpp"
+#include "controllers/highlights/MentionTabData.hpp"  // satorino
 #include "controllers/hotkeys/HotkeyController.hpp"
 #include "providers/kick/KickChatServer.hpp"
 #include "providers/twitch/TwitchChannel.hpp"
 #include "providers/twitch/TwitchIrcServer.hpp"
 #include "providers/youtube/YouTubeChatServer.hpp"
 #include "singletons/Fonts.hpp"
+#include "singletons/Settings.hpp"
 #include "singletons/Theme.hpp"
 #include "util/MultiChannel.hpp"
 #include "widgets/BasePopup.hpp"
+#include "widgets/dialogs/MentionTabsDialog.hpp"  // satorino
 #include "widgets/helper/MicroNotebook.hpp"
 
 #include <QDialogButtonBox>
@@ -28,6 +31,7 @@
 #include <QTableView>
 #include <QVBoxLayout>
 
+#include <algorithm>
 #include <vector>
 
 namespace {
@@ -245,10 +249,36 @@ SelectChannelDialog::SelectChannelDialog(QWidget *parent)
     ui.mentionsLabel->setWordWrap(true);
     layout->addWidget(ui.mentionsLabel);
 
+    // satorino: custom mentions tabs
+    ui.mentionsTab = new QComboBox;
+    ui.mentionsTab->setAccessibleName("Mentions tab");
+    ui.mentionsTab->setVisible(false);
+    layout->addWidget(ui.mentionsTab);
+    ui.mentionsManage = new QPushButton("Manage mentions tabs...");
+    ui.mentionsManage->setAutoDefault(false);
+    ui.mentionsManage->setVisible(false);
+    layout->addWidget(ui.mentionsManage);
+    this->refreshMentionTabs({});
+    QObject::connect(ui.mentionsManage, &QPushButton::clicked, this, [this] {
+        auto *dialog = new MentionTabsDialog(this);
+        dialog->setAttribute(Qt::WA_DeleteOnClose);
+        dialog->setModal(true);
+        QObject::connect(dialog, &QDialog::accepted, this, [this] {
+            this->refreshMentionTabs(
+                this->ui_.mentionsTab->currentData().toString());
+        });
+        dialog->show();
+    });
+
     QObject::connect(ui.mentions, &AutoCheckedRadioButton::toggled, this,
                      [this](bool enabled) {
                          auto &ui = this->ui_;
+                         const bool tabs =
+                             enabled &&
+                             getSettings()->satorinoMentionTabsEnabled;
                          ui.mentionsLabel->setVisible(enabled);
+                         ui.mentionsTab->setVisible(tabs);
+                         ui.mentionsManage->setVisible(tabs);
                      });
 
     ui.mentions->installEventFilter(&this->tabFilter_);
@@ -511,6 +541,8 @@ void SelectChannelDialog::setSelectedChannel(
         case Channel::Type::TwitchMentions: {
             this->ui_.channelAnonymous->setChecked(false);
             this->ui_.mentions->setFocus();
+            this->refreshMentionTabs(
+                satorino::mentionTabIdFromChannel(channel->getName()));
         }
         break;
         case Channel::Type::TwitchWhispers: {
@@ -641,6 +673,13 @@ IndirectChannel SelectChannelDialog::getSelectedChannel() const
 
     if (this->ui_.mentions->isChecked())
     {
+        // satorino: custom mentions tabs
+        if (const auto tab = this->ui_.mentionsTab->currentData().toString();
+            !tab.isEmpty())
+        {
+            return getApp()->getTwitch()->getOrAddChannel(
+                satorino::mentionTabChannelName(tab));
+        }
         return getApp()->getTwitch()->getMentionsChannel();
     }
 
@@ -660,6 +699,20 @@ IndirectChannel SelectChannelDialog::getSelectedChannel() const
     }
 
     return this->selectedChannel_;
+}
+
+void SelectChannelDialog::refreshMentionTabs(const QString &selectedId)
+{
+    auto *box = this->ui_.mentionsTab;
+    box->clear();
+    box->addItem("/mentions", QString{});
+    const auto tabs =
+        satorino::parseMentionTabs(getSettings()->satorinoMentionTabs);
+    for (const auto &tab : tabs)
+    {
+        box->addItem(tab.name, tab.id);
+    }
+    box->setCurrentIndex(std::max(0, box->findData(selectedId)));
 }
 
 bool SelectChannelDialog::hasSeletedChannel() const
@@ -728,6 +781,13 @@ bool SelectChannelDialog::EventFilter::eventFilter(QObject *watched,
             if (widget == ui.whispers)
             {
                 ui.channel->setFocus();
+                return true;
+            }
+
+            if (widget == ui.watching)
+            {
+                // satorino: skip the hidden mentions tab options
+                ui.mentions->setFocus();
                 return true;
             }
 

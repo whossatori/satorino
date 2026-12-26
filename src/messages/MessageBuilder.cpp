@@ -3296,6 +3296,7 @@ HighlightAlert MessageBuilder::parseHighlights(Communi::TagsRef tags,
     this->message().flags.set(MessageFlag::Highlighted);
 
     this->message().highlightColor = highlightResult.color;
+    this->message().highlightSources = highlightResult.sources;  // satorino
 
     if (highlightResult.showInMentions)
     {

@@ -8,9 +8,13 @@
 
 #include <QBrush>
 #include <QColor>
+#include <QIcon>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPen>
+#include <QPixmap>
+#include <QPointF>
+#include <QSize>
 
 #include <algorithm>
 #include <cstddef>
@@ -81,5 +85,42 @@ void paintRedeemStar(QPainter &painter, const QRectF &image)
     path.closeSubpath();
     painter.drawPath(path);
     painter.restore();
+}
+bool autoRedeemButtonEnabled(const AutoRedeemButtonState &state)
+{
+    // Turning it off always works.
+    return state.channelReady && (state.on || (state.supported && state.fresh));
+}
+QString autoRedeemTooltip(const AutoRedeemButtonState &state)
+{
+    if (!state.channelReady)
+        return "Can't auto redeem: channel not loaded yet or not logged in";
+    if (state.on)
+        return "Auto redeem is on. Click to turn it off";
+    if (!state.supported)
+        return "Can't auto redeem: only custom rewards without a message work";
+    if (!state.fresh)
+        return "Can't auto redeem: reward not loaded yet";
+    return state.once
+               ? "Auto redeem once, as soon as it's available (no cooldown)"
+               : "Auto redeem every time it's off cooldown";
+}
+QIcon autoRedeemIcon(bool on, int size, qreal dpr)
+{
+    QPixmap pixmap(QSize(size, size) * dpr);
+    pixmap.setDevicePixelRatio(dpr);
+    pixmap.fill(Qt::transparent);
+    QPainter painter(&pixmap);
+    painter.setRenderHint(QPainter::Antialiasing);
+    const qreal width = std::max(qreal(1), size * 0.08);
+    QPen pen(on ? QColor("#ffd23f") : QColor("#b7b7b7"));
+    pen.setWidthF(width);
+    pen.setJoinStyle(Qt::RoundJoin);
+    painter.setPen(pen);
+    painter.setBrush(on ? QBrush(QColor("#ffd23f")) : QBrush(Qt::NoBrush));
+    const QPointF centre(size / 2.0, size / 2.0);
+    const auto points = indicatorStar(centre, (size - width) / 2, 0.5);
+    painter.drawPolygon(points.data(), static_cast<int>(points.size()));
+    return QIcon(pixmap);
 }
 }  // namespace chatterino::satorino

@@ -104,6 +104,7 @@ HighlightAlert processHighlights(YouTubeMessageBuilder &builder)
         builder->highlightColor = highlightResult.color;
     }
 
+    builder->highlightSources = highlightResult.sources;  // satorino
     if (highlightResult.showInMentions)
     {
         builder->flags.set(MessageFlag::ShowInMentions);

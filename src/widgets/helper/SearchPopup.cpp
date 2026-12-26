@@ -314,7 +314,7 @@ void SearchPopup::updateWindowTitle()
     {
         historyName = "automod";
     }
-    else if (this->channelName_ == "/mentions")
+    else if (this->channelName_.startsWith("/mentions"))  // satorino: and tabs
     {
         historyName = "mentions";
     }
