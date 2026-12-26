@@ -459,19 +459,6 @@ MoltorinoPage::MoltorinoPage()
         ->setToolTip("How long pins last when no duration is given.");
 
     view->addDropdown<int>(
-            "Close button action", {"Hide banner here", "Unpin for everyone"},
-            s.pinCloseButtonAction,
-            [](auto val) {
-                return val == 1 ? QString("Unpin for everyone")
-                                : QString("Hide banner here");
-            },
-            [](auto args) {
-                return args.value.startsWith("Unpin") ? 1 : 0;
-            },
-            false)
-        ->setToolTip("What the close button does on a pinned message banner.");
-
-    view->addDropdown<int>(
             "Timer display",
             {"Time + Countdown", "Time only", "Countdown only", "Hover only",
              "Hidden"},

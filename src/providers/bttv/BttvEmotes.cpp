@@ -16,6 +16,7 @@
 #include "messages/ImageSet.hpp"
 #include "messages/MessageBuilder.hpp"
 #include "providers/bttv/liveupdates/BttvLiveUpdateMessages.hpp"
+#include "providers/twitch/SatorinoPinnedEmotes.hpp"
 #include "providers/twitch/TwitchChannel.hpp"
 #include "singletons/Settings.hpp"
 #include "util/Helpers.hpp"
@@ -357,6 +358,7 @@ void BttvEmotes::loadEmotes()
 void BttvEmotes::setEmotes(std::shared_ptr<const EmoteMap> emotes)
 {
     this->global_.set(std::move(emotes));
+    satorino::notifyEmoteSetChanged();  // satorino: pinned messages
 }
 
 void BttvEmotes::loadChannel(std::weak_ptr<Channel> channel,

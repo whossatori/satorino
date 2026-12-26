@@ -129,6 +129,10 @@ protected:
     void paintEvent(QPaintEvent *) override;
     virtual void drawOutline(QPainter &);
 
+    /// satorino: lets Windows 11 round and outline this window with smooth
+    /// edges. Returns false where that isn't available.
+    bool setNativeRoundedCorners(bool enabled);
+
     void changeEvent(QEvent *) override;
     void leaveEvent(QEvent *) override;
     void resizeEvent(QResizeEvent *) override;
@@ -176,6 +180,7 @@ private:
 
     bool enableCustomFrame_;
     bool frameless_;
+    bool nativeRoundedCorners_ = false;  // satorino: Windows draws the outline
     bool shown_ = false;
     FlagsEnum<Flags> flags_;
     bool isTopMost_ = false;

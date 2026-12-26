@@ -74,7 +74,7 @@ void ChannelChatters::addJoinedUser(const QString &user, bool isMod,
             this->channel_.addMessage(
                 MessageBuilder::makeListOfUsersMessage(
                     "Users joined:", *joinedUsers, &this->channel_,
-                    {MessageFlag::Collapsed}),
+                    {MessageFlag::Collapsed, MessageFlag::JoinPart}),
                 MessageContext::Original);
 
             joinedUsers->clear();
@@ -124,7 +124,7 @@ void ChannelChatters::addPartedUser(const QString &user, bool isMod,
             this->channel_.addMessage(
                 MessageBuilder::makeListOfUsersMessage(
                     "Users parted:", *partedUsers, &this->channel_,
-                    {MessageFlag::Collapsed}),
+                    {MessageFlag::Collapsed, MessageFlag::JoinPart}),
                 MessageContext::Original);
 
             partedUsers->clear();

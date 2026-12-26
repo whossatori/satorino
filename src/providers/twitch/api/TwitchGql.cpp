@@ -9,6 +9,7 @@
 #include "common/network/NetworkResult.hpp"
 #include "common/QLogging.hpp"
 #include "controllers/emotes/EmoteController.hpp"
+#include "providers/twitch/SatorinoPinnedEmotes.hpp"
 #include "providers/twitch/TwitchAccount.hpp"
 #include "providers/twitch/TwitchEmotes.hpp"
 #include "util/Helpers.hpp"
@@ -2596,6 +2597,10 @@ void TwitchGql::getCurrentPin(
                                                 pinnedMessage["content"];
                                             rj::getSafe(content, "text",
                                                         pin.text);
+                                            // satorino: keep Twitch emotes
+                                            pin.emotes =
+                                                satorino::pinnedEmotesTag(
+                                                    content, pin.text);
                                         }
                                         if (pinnedMessage.HasMember("sender") &&
                                             pinnedMessage["sender"].IsObject())

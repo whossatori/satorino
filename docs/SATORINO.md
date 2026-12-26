@@ -1139,21 +1139,35 @@ callbacks. The Windows app build and live whisper checks are **NOT RUN**.
 
 General > Streamer Mode > Hide joined and parted users defaults off. Check
 the effective mode both when collecting Twitch names and before publishing
-the grouped list. Never rewrite normal join or part settings. The client's
+the grouped list. Both lists carry `MessageFlag::JoinPart` (bit 60), so
+`MessageLayout` also hides ones already in chat while the mode is active and
+shows them again afterwards. WindowManager lays out every split again when streamer
+mode changes. Never rewrite normal join or part settings. The client's
 own connection acknowledgement is separate.
 
 ## Temporary split banner visibility
 
-The split header arrow collapses or restores the current pin, prediction and
-poll together. On narrow splits use the same action in the header menu.
+The chat bubble in the split header hides (x) or shows (+) the current pin,
+prediction and poll together. It replaces the pin's own close button and the
+Close button action setting. Moderators unpin from the pin icon. On narrow splits use the same action in the header menu.
 This is separate from the persistent Banners in this split filters and
 dismissal state. New events do not reopen the banners. A channel change or
 restart resets the temporary switch.
 
+## Pinned message emotes
+
+`SatorinoPinnedEmotes` turns the emote fragments in Twitch's GetPinnedChat
+response into an IRC emotes tag. The pin is usually fetched before the
+channel's 7TV, BTTV and FFZ emotes, so every place that replaces an emote set
+calls `notifyEmoteSetChanged` and the banner rebuilds its message. Keep those
+calls when syncing `TwitchChannel.cpp` and the three provider files.
+
 ## Usercard shape
 
-Rounded usercard corners is opt-in under Satorino > Appearance. The native
-mask clips all children at a scaled six-pixel radius. Pinning an auto-close
+Rounded usercard corners is opt-in under Satorino > Appearance. Windows 11
+rounds and outlines the window through DWM (`setNativeRoundedCorners`), since
+a mask can't have smooth edges. Windows 10 keeps square corners. On X11 a
+native mask clips all children at a scaled six-pixel radius. Pinning an auto-close
 card keeps the same frame. Keep native decorations on non-frameless X11
 cards and leave Wayland and macOS unchanged.
 

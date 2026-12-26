@@ -18,6 +18,7 @@
 #include "providers/kick/KickChannel.hpp"
 #include "providers/satorino/SatorinoBadges.hpp"  // satorino
 #include "providers/twitch/ChannelManagement.hpp"
+#include "providers/twitch/SatorinoPinnedEmotes.hpp"
 #include "providers/twitch/TwitchAccount.hpp"
 #include "providers/twitch/TwitchBadges.hpp"
 #include "providers/twitch/TwitchChannel.hpp"
@@ -1823,6 +1824,15 @@ void Split::wireTwitchBanners(TwitchChannel *tc)
         this->updateBannerVisibility();
     };
 
+    // satorino: the pin usually arrives before the channel's emotes.
+    this->twitchBannerSignalHolder_.managedConnect(
+        satorino::emoteSetChanged(), [this, tc](const QString &roomID) {
+            if (roomID.isEmpty() || roomID == tc->roomId())
+            {
+                this->pinnedBanner_->refreshEmotes();
+            }
+        });
+
     if (getSettings()->enablePinnedMessages)
     {
         this->twitchBannerSignalHolder_.managedConnect(tc->pinnedMessageChanged,
@@ -2003,11 +2013,6 @@ void Split::wireTwitchBanners(TwitchChannel *tc)
     this->twitchBannerSignalHolder_.managedConnect(
         this->pollBanner_->toggleBannerRequested, cycleBanner);
 
-    this->twitchBannerSignalHolder_.managedConnect(
-        this->pinnedBanner_->dismissed, [this] {
-            this->bannerToggleOverride_ = -1;
-            this->updateBannerVisibility();
-        });
     this->twitchBannerSignalHolder_.managedConnect(
         this->predictionBanner_->dismissed, [this] {
             this->bannerToggleOverride_ = -1;
@@ -2365,7 +2370,6 @@ void Split::recoverDismissedBanners()
     this->bannerToggleOverride_ = -1;
     this->clearBannerAttention();
 
-    this->pinnedBanner_->clearDismissState();
     this->predictionBanner_->clearDismissState();
     this->pollBanner_->clearDismissState();
 

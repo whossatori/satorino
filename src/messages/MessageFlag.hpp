@@ -87,6 +87,9 @@ enum class MessageFlag : std::int64_t {
     AsciiArt = (1LL << 49),
     /// The message is a Twitch Gigantify reward. The trailing emote is enlarged.
     GigantifiedEmote = (1LL << 50),
+    /// satorino: a "Users joined" or "Users parted" list. The high bit leaves
+    /// room for upstream flags.
+    JoinPart = (1LL << 60),
 };
 using MessageFlags = FlagsEnum<MessageFlag>;
 

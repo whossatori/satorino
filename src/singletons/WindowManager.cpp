@@ -20,6 +20,7 @@
 #include "providers/twitch/TwitchIrcServer.hpp"
 #include "singletons/Paths.hpp"
 #include "singletons/Settings.hpp"
+#include "singletons/StreamerMode.hpp"
 #include "singletons/Theme.hpp"
 #include "util/Backup.hpp"
 #include "util/CombinePath.hpp"
@@ -274,6 +275,8 @@ WindowManager::WindowManager(const Args &appArgs_, const Paths &paths,
         settings.streamerModeHideModActions);
     this->forceLayoutChannelViewsListener.add(
         settings.streamerModeHideRestrictedUsers);
+    this->forceLayoutChannelViewsListener.add(
+        settings.streamerModeHideJoinsParts);  // satorino
     this->forceLayoutChannelViewsListener.add(this->themes.updated);
     this->forceLayoutChannelViewsListener.add(fonts.fontChanged);
 
@@ -808,6 +811,11 @@ void WindowManager::setEmotePopupBounds(QRect bounds)
 void WindowManager::initialize()
 {
     assertInGuiThread();
+
+    // satorino: hide or restore existing messages as streamer mode changes.
+    // It's emitted from the detection thread, so this is a queued connection.
+    QObject::connect(getApp()->getStreamerMode(), &IStreamerMode::changed, this,
+                     &WindowManager::forceLayoutChannelViews);
 
     {
         WindowLayout windowLayout;

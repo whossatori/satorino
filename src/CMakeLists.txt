@@ -688,6 +688,8 @@ set(SOURCE_FILES
         providers/twitch/TwitchEmotes.hpp
         providers/twitch/TwitchHelpers.cpp
         providers/twitch/TwitchHelpers.hpp
+        providers/twitch/SatorinoPinnedEmotes.cpp
+        providers/twitch/SatorinoPinnedEmotes.hpp
         providers/twitch/TwitchIrc.cpp
         providers/twitch/TwitchIrc.hpp
         providers/twitch/TwitchIrcServer.cpp

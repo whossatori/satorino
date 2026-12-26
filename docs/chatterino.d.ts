@@ -491,6 +491,7 @@ declare namespace c2 {
         RepeatedMessage = 0,
         Follow = 0,
         AsciiArt = 0,
+        JoinPart = 0,
     }
 
     enum MessageElementFlag {

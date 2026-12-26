@@ -401,6 +401,13 @@ void MessageLayout::actuallyLayout(const MessageLayoutContext &ctx)
             }
         }
 
+        // satorino: also covers lists posted before streamer mode started.
+        if (this->message_->flags.has(MessageFlag::JoinPart) &&
+            getApp()->getStreamerMode()->shouldHideJoinsParts())
+        {
+            continue;
+        }
+
         if (hideSimilar && this->message_->flags.has(MessageFlag::Similar))
         {
             continue;

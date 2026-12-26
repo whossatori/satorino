@@ -7,6 +7,8 @@
 #include "messages/Link.hpp"
 #include "messages/Message.hpp"
 #include "messages/MessageBuilder.hpp"
+#include "messages/MessageElement.hpp"
+#include "providers/twitch/SatorinoPinnedEmotes.hpp"
 #include "providers/twitch/TwitchChannel.hpp"
 #include "singletons/Settings.hpp"
 #include "singletons/Theme.hpp"
@@ -262,20 +264,6 @@ PinnedMessageBanner::PinnedMessageBanner(Split *split, QWidget *parent)
     this->toggleButton_->hide();
     this->topLayout_->addWidget(this->toggleButton_, 0, Qt::AlignBottom);
 
-    this->unpinButton_ = new SvgButton(
-        {
-            .dark = ":/buttons/cancel.svg",
-            .light = ":/buttons/cancelDark.svg",
-        },
-        this, QSize(2, 2));
-    this->unpinButton_->setToolTip("Dismiss");
-    this->unpinButton_->setFixedSize(BASE_ICON_SIZE, BASE_ICON_SIZE);
-    this->unpinButton_->setGraphicsEffect(new QGraphicsOpacityEffect);
-    static_cast<QGraphicsOpacityEffect *>(this->unpinButton_->graphicsEffect())
-        ->setOpacity(0.5);
-    this->unpinButton_->setVisible(true);
-    this->topLayout_->addWidget(this->unpinButton_, 0, Qt::AlignBottom);
-
     layout->addLayout(this->topLayout_);
 
     this->channel_ = std::make_shared<Channel>("", Channel::Type::None);
@@ -406,11 +394,6 @@ bool PinnedMessageBanner::hasPinnedMessage() const
     return this->hasPin_;
 }
 
-void PinnedMessageBanner::clearDismissState()
-{
-    this->dismissedPinId_.clear();
-}
-
 void PinnedMessageBanner::setToggleButtonVisible(bool visible)
 {
     this->toggleButton_->setVisible(visible);
@@ -423,7 +406,6 @@ void PinnedMessageBanner::setPinnedMessage(
     if (!pin || !channel)
     {
         this->hasPin_ = false;
-        this->dismissedPinId_.clear();
         this->currentPinMessageId_.clear();
         this->endsAt_ = std::nullopt;
         this->pinnedAt_.reset();
@@ -449,95 +431,11 @@ void PinnedMessageBanner::setPinnedMessage(
     }
     this->currentPinMessageId_ = pin->messageId;
 
-    if (!this->dismissedPinId_.isEmpty() &&
-        this->dismissedPinId_ == pin->messageId)
-    {
-        this->hasPin_ = false;
-        this->initialLayoutStabilizationQueued_ = false;
-        this->setUpdatesEnabled(true);
-        this->hide();
-        return;
-    }
-    this->dismissedPinId_.clear();
     this->hasPin_ = true;
 
     this->countdownTimer_->stop();
 
-    this->channel_->clearMessages();
-
-    MessagePtrMut message;
-    MessagePtr originalMessage;
-    if (!pin->messageId.isEmpty())
-    {
-        originalMessage = channel->findMessageByID(pin->messageId);
-    }
-
-    if (originalMessage)
-    {
-        message = originalMessage->clone();
-    }
-    else
-    {
-        QString author =
-            pin->authorLogin.isEmpty() ? "Unknown" : pin->authorLogin;
-
-        QStringList tags;
-        if (!pin->messageId.isEmpty())
-            tags << "id=" + pin->messageId;
-        if (!pin->authorId.isEmpty())
-            tags << "user-id=" + pin->authorId;
-        if (!pin->authorColor.isEmpty())
-            tags << "color=" + pin->authorColor;
-        if (!pin->authorBadges.isEmpty())
-            tags << "badges=" + pin->authorBadges;
-        if (!channel->roomId().isEmpty())
-            tags << "room-id=" + channel->roomId();
-        if (!pin->authorLogin.isEmpty())
-            tags << "login=" + pin->authorLogin;
-        if (!pin->authorName.isEmpty())
-            tags << "display-name=" + pin->authorName;
-
-        QString tagsStr = tags.isEmpty() ? "" : "@" + tags.join(";") + " ";
-        QString fakeIrcData =
-            QString("%1:%2!%2@%2.tmi.twitch.tv PRIVMSG #%3 :%4")
-                .arg(tagsStr, author, channel->getName(), pin->text);
-
-        auto *fakeMessage =
-            Communi::IrcMessage::fromData(fakeIrcData.toUtf8(), nullptr);
-
-        if (fakeMessage && fakeMessage->command() == "PRIVMSG")
-        {
-            MessageParseArgs args;
-            std::tie(message, std::ignore) = MessageBuilder::makeIrcMessage(
-                channel, fakeMessage, args, pin->text, 0);
-        }
-
-        if (fakeMessage)
-        {
-            fakeMessage->deleteLater();
-        }
-    }
-
-    if (message)
-    {
-        message->flags.unset(MessageFlag::RecentMessage);
-        message->flags.unset(MessageFlag::Disabled);
-        message->flags.unset(MessageFlag::Highlighted);
-        message->flags.unset(MessageFlag::RedeemedHighlight);
-        message->flags.unset(MessageFlag::FirstMessage);
-
-        auto it =
-            std::remove_if(message->elements.begin(), message->elements.end(),
-                           [](const std::unique_ptr<MessageElement> &el) {
-                               auto flags = el->getFlags();
-                               return flags.hasAny(MessageElementFlags{
-                                   MessageElementFlag::Timestamp,
-                                   MessageElementFlag::ChannelName});
-                           });
-        message->elements.erase(it, message->elements.end());
-
-        this->channel_->addMessage(message, MessageContext::Original);
-    }
+    this->rebuildMessage(*pin);
 
     this->pinnerName_ =
         pin->pinnerName.isEmpty() ? "Moderator" : pin->pinnerName;
@@ -573,29 +471,6 @@ void PinnedMessageBanner::setPinnedMessage(
     this->updateScaling();
 
     bool hasModRights = channel->hasModRights();
-
-    this->unpinButton_->disconnect();
-    this->unpinButton_->setVisible(true);
-    this->connect(this->unpinButton_, &Button::leftClicked,
-                  [this, channel, pin, hasModRights]() {
-                      int action = getSettings()->pinCloseButtonAction;
-                      if (action == 1 && hasModRights)
-                      {
-                          channel->unpinMessage();
-                      }
-                      else
-                      {
-                          this->dismissedPinId_ = pin->messageId;
-                          this->hasPin_ = false;
-                          this->countdownTimer_->stop();
-                          this->hide();
-                          this->dismissed.invoke();
-                      }
-                  });
-    this->unpinButton_->setToolTip(
-        (getSettings()->pinCloseButtonAction == 1 && hasModRights)
-            ? "Unpin message"
-            : "Dismiss");
 
     this->icon_->disconnect();
     if (hasModRights)
@@ -638,6 +513,51 @@ void PinnedMessageBanner::setPinnedMessage(
     this->scheduleInitialLayoutStabilization();
 }
 
+// satorino: emotes often finish loading after the pin, so this runs again when
+// an emote set changes.
+void PinnedMessageBanner::rebuildMessage(
+    const TwitchChannel::PinnedMessage &pin)
+{
+    this->channel_->clearMessages();
+
+    auto message = satorino::makePinnedMessage(pin, this->twitchChannel_);
+    if (message)
+    {
+        message->flags.unset(MessageFlag::RecentMessage);
+        message->flags.unset(MessageFlag::Disabled);
+        message->flags.unset(MessageFlag::Highlighted);
+        message->flags.unset(MessageFlag::RedeemedHighlight);
+        message->flags.unset(MessageFlag::FirstMessage);
+
+        auto it =
+            std::remove_if(message->elements.begin(), message->elements.end(),
+                           [](const std::unique_ptr<MessageElement> &el) {
+                               auto flags = el->getFlags();
+                               return flags.hasAny(MessageElementFlags{
+                                   MessageElementFlag::Timestamp,
+                                   MessageElementFlag::ChannelName});
+                           });
+        message->elements.erase(it, message->elements.end());
+
+        this->channel_->addMessage(message, MessageContext::Original);
+    }
+}
+
+void PinnedMessageBanner::refreshEmotes()
+{
+    if (!this->hasPin_ || this->twitchChannel_ == nullptr)
+    {
+        return;
+    }
+    const auto pin = *this->twitchChannel_->accessPinnedMessage();
+    if (pin)
+    {
+        this->rebuildMessage(*pin);
+        this->updateScaling();
+        this->updateGeometry();
+    }
+}
+
 void PinnedMessageBanner::showEvent(QShowEvent *event)
 {
     BaseWidget::showEvent(event);
@@ -654,7 +574,6 @@ void PinnedMessageBanner::scaleChangedEvent(float scale)
     this->headerFontSize_ = scaledInt(BASE_HEADER_FONT_SIZE * contentScale);
 
     this->icon_->setFixedSize(iconSize, iconSize);
-    this->unpinButton_->setFixedSize(iconSize, iconSize);
     this->toggleButton_->setFixedSize(iconSize, iconSize);
 
     if (auto *lay = qobject_cast<QVBoxLayout *>(this->layout()))

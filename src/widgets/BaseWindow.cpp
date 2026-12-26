@@ -988,11 +988,49 @@ void BaseWindow::paintEvent(QPaintEvent *)
 
 void BaseWindow::drawOutline(QPainter &painter)
 {
-    if (this->frameless_)
+    if (this->frameless_ && !this->nativeRoundedCorners_)
     {
         painter.setPen(QColor("#999"));
         painter.drawRect(0, 0, this->width() - 1, this->height() - 1);
     }
+}
+
+bool BaseWindow::setNativeRoundedCorners(bool enabled)
+{
+#ifdef USEWINSDK
+    if (!isWindows11OrGreater() || !this->testAttribute(Qt::WA_WState_Created))
+    {
+        return false;
+    }
+    if (!enabled && !this->nativeRoundedCorners_)
+    {
+        return false;
+    }
+
+    // From dwmapi.h, spelled out since older SDKs don't have them.
+    constexpr DWORD cornerPreference = 33;  // DWMWA_WINDOW_CORNER_PREFERENCE
+    constexpr DWORD borderColor = 34;       // DWMWA_BORDER_COLOR
+    const int corners = enabled ? 2 : 0;    // DWMWCP_ROUND, DWMWCP_DEFAULT
+    // DWMWA_COLOR_DEFAULT leaves the outline to Windows
+    const COLORREF border = enabled ? RGB(0x99, 0x99, 0x99) : 0xFFFFFFFF;
+
+    auto *hwnd = reinterpret_cast<HWND>(this->winId());
+    const bool ok = SUCCEEDED(DwmSetWindowAttribute(hwnd, cornerPreference,
+                                                    &corners, sizeof(corners)));
+    if (ok)
+    {
+        DwmSetWindowAttribute(hwnd, borderColor, &border, sizeof(border));
+        if (this->nativeRoundedCorners_ != enabled)
+        {
+            this->nativeRoundedCorners_ = enabled;
+            this->update();
+        }
+    }
+    return ok && enabled;
+#else
+    (void)enabled;
+    return false;
+#endif
 }
 
 float BaseWindow::desiredScale() const

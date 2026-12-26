@@ -45,6 +45,7 @@
 #include "providers/twitch/eventsub/Controller.hpp"
 #include "providers/twitch/IrcMessageHandler.hpp"
 #include "providers/twitch/PubSubManager.hpp"
+#include "providers/twitch/SatorinoPinnedEmotes.hpp"
 #include "providers/twitch/TwitchAccount.hpp"
 #include "providers/twitch/TwitchIrcServer.hpp"
 #include "providers/twitch/TwitchUsers.hpp"
@@ -1197,6 +1198,7 @@ void TwitchChannel::refreshBTTVChannelEmotes(bool manualRefresh)
     if (!Settings::instance().enableBTTVChannelEmotes)
     {
         this->bttvEmotes_.set(EMPTY_EMOTE_MAP);
+        satorino::notifyEmoteSetChanged(this->roomId());
         return;
     }
 
@@ -1229,6 +1231,7 @@ void TwitchChannel::refreshFFZChannelEmotes(bool manualRefresh)
     if (!Settings::instance().enableFFZChannelEmotes)
     {
         this->ffzEmotes_.set(EMPTY_EMOTE_MAP);
+        satorino::notifyEmoteSetChanged(this->roomId());
         return;
     }
 
@@ -1299,6 +1302,7 @@ void TwitchChannel::refreshSevenTVChannelEmotes(bool manualRefresh)
     if (!Settings::instance().enableSevenTVChannelEmotes)
     {
         this->seventvEmotes_.set(EMPTY_EMOTE_MAP);
+        satorino::notifyEmoteSetChanged(this->roomId());
         return;
     }
 
@@ -1338,16 +1342,22 @@ void TwitchChannel::refreshSevenTVChannelEmotes(bool manualRefresh)
 void TwitchChannel::setBttvEmotes(std::shared_ptr<const EmoteMap> &&map)
 {
     this->bttvEmotes_.set(std::move(map));
+    // satorino: rebuild the pinned message.
+    satorino::notifyEmoteSetChanged(this->roomId());
 }
 
 void TwitchChannel::setFfzEmotes(std::shared_ptr<const EmoteMap> &&map)
 {
     this->ffzEmotes_.set(std::move(map));
+    // satorino: rebuild the pinned message.
+    satorino::notifyEmoteSetChanged(this->roomId());
 }
 
 void TwitchChannel::setSeventvEmotes(std::shared_ptr<const EmoteMap> &&map)
 {
     this->seventvEmotes_.set(std::move(map));
+    // satorino: rebuild the pinned message.
+    satorino::notifyEmoteSetChanged(this->roomId());
 }
 
 void TwitchChannel::addQueuedRedemption(const QString &rewardId,
@@ -3117,6 +3127,8 @@ void TwitchChannel::addBttvEmote(
     auto emote = BttvEmotes::addEmote(this->getDisplayName(), this->bttvEmotes_,
                                       message);
 
+    // satorino: rebuild the pinned message.
+    satorino::notifyEmoteSetChanged(this->roomId());
     this->addOrReplaceLiveUpdatesAddRemove(true, "BTTV", QString() /*actor*/,
                                            LiveUpdateEmote{emote});
 }
@@ -3131,6 +3143,8 @@ void TwitchChannel::updateBttvEmote(
         return;
     }
 
+    // satorino: rebuild the pinned message.
+    satorino::notifyEmoteSetChanged(this->roomId());
     const auto [oldEmote, newEmote] = *updated;
     if (oldEmote->name == newEmote->name)
     {
@@ -3152,6 +3166,8 @@ void TwitchChannel::removeBttvEmote(
         return;
     }
 
+    // satorino: rebuild the pinned message.
+    satorino::notifyEmoteSetChanged(this->roomId());
     this->addOrReplaceLiveUpdatesAddRemove(false, "BTTV", QString() /*actor*/,
                                            LiveUpdateEmote{*removed});
 }
@@ -3165,6 +3181,8 @@ void TwitchChannel::addSeventvEmote(
         return;
     }
 
+    // satorino: rebuild the pinned message.
+    satorino::notifyEmoteSetChanged(this->roomId());
     this->addOrReplaceLiveUpdatesAddRemove(true, "7TV", dispatch.actorName,
                                            LiveUpdateEmote{*emote});
 }
@@ -3178,6 +3196,8 @@ void TwitchChannel::updateSeventvEmote(
         return;
     }
 
+    // satorino: rebuild the pinned message.
+    satorino::notifyEmoteSetChanged(this->roomId());
     auto builder = MessageBuilder(liveUpdatesUpdateEmoteMessage, "7TV",
                                   dispatch.actorName, (*updated)->name.string,
                                   dispatch.oldEmoteName, *updated);
@@ -3193,6 +3213,8 @@ void TwitchChannel::removeSeventvEmote(
         return;
     }
 
+    // satorino: rebuild the pinned message.
+    satorino::notifyEmoteSetChanged(this->roomId());
     this->addOrReplaceLiveUpdatesAddRemove(false, "7TV", dispatch.actorName,
                                            LiveUpdateEmote{*removed});
 }
@@ -3216,6 +3238,7 @@ void TwitchChannel::updateSeventvUser(
                 {
                     shared->seventvEmotes_.set(
                         std::make_shared<EmoteMap>(emotes));
+                    satorino::notifyEmoteSetChanged(shared->roomId());
                     auto builder =
                         MessageBuilder(liveUpdatesUpdateEmoteSetMessage, "7TV",
                                        dispatch.actorName, name);
@@ -3229,6 +3252,7 @@ void TwitchChannel::updateSeventvUser(
                 if (auto shared = weak.lock())
                 {
                     shared->seventvEmotes_.set(EMPTY_EMOTE_MAP);
+                    satorino::notifyEmoteSetChanged(shared->roomId());
                     shared->addSystemMessage(
                         QString("Failed updating 7TV emote set (%1).")
                             .arg(reason));

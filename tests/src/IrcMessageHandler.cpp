@@ -36,6 +36,7 @@
 #include "providers/twitch/api/Helix.hpp"
 #include "providers/twitch/ChannelPointReward.hpp"
 #include "providers/twitch/PubSubManager.hpp"
+#include "providers/twitch/SatorinoPinnedEmotes.hpp"
 #include "providers/twitch/TwitchAccount.hpp"
 #include "providers/twitch/TwitchBadge.hpp"
 #include "providers/twitch/TwitchBadges.hpp"
@@ -1116,4 +1117,86 @@ TEST(IrcMessageHandler, DuplicateChannelPointRewardIrcMessageIgnored)
     ASSERT_NE(channel->getLastMessage(), nullptr);
     ASSERT_NE(channel->getLastMessage()->reward, nullptr);
     EXPECT_EQ(channel->getLastMessage()->reward->title, "my reward");
+}
+
+// satorino: Twitch emotes in a pin are only described by its fragments.
+TEST(SatorinoPinnedEmotes, TagFromFragments)
+{
+    const auto tag = [](const char *json, const QString &text) {
+        rapidjson::Document document;
+        document.Parse(json);
+        return satorino::pinnedEmotesTag(document, text);
+    };
+    const char *json = R"({"fragments":[
+        {"text":"\u2728\ud83d\ude00 ","content":null},
+        {"text":"testHi","content":{"emoteID":"emotesv2_ab","__typename":"Emote"}},
+        {"text":" "},
+        {"text":"@user","content":{"userID":"1","__typename":"User"}},
+        {"text":" "},
+        {"text":"Kappa","content":{"emoteID":"25","__typename":"Emote"}}]})";
+    EXPECT_EQ(tag(json, QString::fromUtf8("✨😀 testHi @user Kappa")),
+              "emotesv2_ab:3-8/25:16-20");
+    // ranges would be wrong if the text differs
+    EXPECT_EQ(tag(json, "Kappa"), "");
+    EXPECT_EQ(tag(R"({"fragments":[{"text":"hi"}]})", "hi"), "");
+    EXPECT_EQ(tag(R"({"fragments":[1]})", "hi"), "");
+    EXPECT_EQ(tag(R"({"fragments":null})", ""), "");
+    EXPECT_EQ(tag("null", ""), "");
+}
+
+// satorino: the pin is usually fetched before the channel's emotes.
+TEST(SatorinoPinnedEmotes, UsesEmotesLoadedAfterThePin)
+{
+    MockApplication app;
+    auto channel = std::make_shared<TwitchChannel>("twitchdev");
+    TwitchChannel::PinnedMessage pin;
+    pin.messageId = "pin-id";
+    pin.text = "lateEmote Kappa";
+    pin.emotes = "25:10-14";
+    pin.authorLogin = "user";
+    pin.authorName = "User";
+
+    const auto emotes = [&] {
+        QStringList names;
+        const auto message = satorino::makePinnedMessage(pin, channel.get());
+        EXPECT_NE(message, nullptr);
+        for (const auto &element : message->elements)
+        {
+            if (const auto *emote =
+                    dynamic_cast<const EmoteElement *>(element.get()))
+            {
+                names.append(emote->getEmote()->name.string);
+            }
+            else if (const auto *layered =
+                         dynamic_cast<const LayeredEmoteElement *>(
+                             element.get()))
+            {
+                for (const auto &layer : layered->getEmotes())
+                {
+                    names.append(layer.ptr->name.string);
+                }
+            }
+        }
+        return names;
+    };
+
+    EXPECT_EQ(emotes(), QStringList{"Kappa"});
+
+    // A copy in chat from before the emotes loaded must not win.
+    channel->addMessage(satorino::makePinnedMessage(pin, channel.get()),
+                        MessageContext::Repost);
+    ASSERT_NE(channel->findMessageByID(u"pin-id"), nullptr);
+
+    QStringList changedRooms;
+    const pajlada::Signals::ScopedConnection connection(
+        satorino::emoteSetChanged().connect([&](const QString &room) {
+            changedRooms.append(room);
+        }));
+    auto map = std::make_shared<EmoteMap>();
+    map->emplace(EmoteName{"lateEmote"},
+                 std::make_shared<Emote>(Emote{.name = {"lateEmote"}}));
+    channel->setSeventvEmotes(std::move(map));
+
+    EXPECT_EQ(changedRooms, QStringList{channel->roomId()});
+    EXPECT_EQ(emotes(), (QStringList{"lateEmote", "Kappa"}));
 }

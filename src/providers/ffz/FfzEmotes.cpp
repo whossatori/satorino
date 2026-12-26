@@ -14,6 +14,7 @@
 #include "messages/Image.hpp"
 #include "messages/MessageBuilder.hpp"
 #include "providers/ffz/FfzUtil.hpp"
+#include "providers/twitch/SatorinoPinnedEmotes.hpp"
 #include "providers/twitch/TwitchChannel.hpp"
 #include "singletons/Settings.hpp"
 #include "util/Helpers.hpp"
@@ -321,6 +322,7 @@ void FfzEmotes::loadEmotes()
 void FfzEmotes::setEmotes(std::shared_ptr<const EmoteMap> emotes)
 {
     this->global_.set(std::move(emotes));
+    satorino::notifyEmoteSetChanged();  // satorino: pinned messages
 }
 
 void FfzEmotes::loadChannel(

@@ -26,6 +26,7 @@
 #include "widgets/splits/SplitContainer.hpp"
 #include "widgets/Window.hpp"
 
+#include "providers/twitch/SatorinoPinnedEmotes.hpp"
 #include "providers/twitch/TwitchChannel.hpp"
 #include "singletons/Settings.hpp"
 #include "util/Helpers.hpp"
@@ -455,6 +456,7 @@ void SeventvEmotes::loadGlobalEmotes()
 void SeventvEmotes::setGlobalEmotes(std::shared_ptr<const EmoteMap> emotes)
 {
     this->global_.set(std::move(emotes));
+    satorino::notifyEmoteSetChanged();  // satorino: pinned messages
 }
 
 bool SeventvEmotes::prepareChannelRefresh(const EmoteMap &current)

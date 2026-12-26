@@ -962,6 +962,7 @@ c2.MessageFlag = {
     Follow = 0,
     AsciiArt = 0,
     GigantifiedEmote = 0,
+    JoinPart = 0,
 }
 
 -- End src/messages/MessageFlag.hpp

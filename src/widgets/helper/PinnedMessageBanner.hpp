@@ -29,15 +29,12 @@ public:
 
     bool hasPinnedMessage() const;
 
-    /// Clears the "dismissed" state so a previously dismissed pin can be shown
-    /// again on the next setPinnedMessage() call.
-    void clearDismissState();
+    /// satorino: rebuilds the pinned message with the current emotes.
+    void refreshEmotes();
 
     void setToggleButtonVisible(bool visible);
 
     pajlada::Signals::NoArgSignal toggleBannerRequested;
-
-    pajlada::Signals::NoArgSignal dismissed;
 
     void refreshLayout();
 
@@ -51,6 +48,7 @@ protected:
     bool eventFilter(QObject *obj, QEvent *event) override;
 
 private:
+    void rebuildMessage(const TwitchChannel::PinnedMessage &pin);
     void toggleExpansion();
     void updateScaling();
     void updateTimer();
@@ -65,7 +63,6 @@ private:
     QLabel *pinnerLabel_{};
     QLabel *timerLabel_{};
     QLabel *moreLabel_{};
-    SvgButton *unpinButton_{};
     SvgButton *toggleButton_{};
     Split *split_{};
 
@@ -75,7 +72,6 @@ private:
     bool userManuallyCollapsed_ = false;
     bool hasPin_ = false;
     bool initialLayoutStabilizationQueued_ = false;
-    QString dismissedPinId_;
     QString currentPinMessageId_;
     QString pinnerName_;
 

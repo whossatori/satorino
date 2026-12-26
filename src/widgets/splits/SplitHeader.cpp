@@ -75,6 +75,22 @@ namespace {
 
 using namespace chatterino;
 
+// satorino: chat bubble for the pin, prediction and poll banners.
+SvgButton::Src bannerButtonSource(bool collapsed)
+{
+    if (collapsed)
+    {
+        return {
+            .dark = ":/buttons/bannersOpen-darkMode.svg",
+            .light = ":/buttons/bannersOpen-lightMode.svg",
+        };
+    }
+    return {
+        .dark = ":/buttons/bannersClose-darkMode.svg",
+        .light = ":/buttons/bannersClose-lightMode.svg",
+    };
+}
+
 /// The width of the standard button.
 constexpr const int BUTTON_WIDTH = 28;
 
@@ -957,7 +973,8 @@ void SplitHeader::initializeLayout()
                      });
 
     // satorino: one temporary visibility switch for all three banners.
-    this->bannerButton_ = new LabelButton({}, this, {0, 0});
+    this->bannerButton_ =
+        new SvgButton(bannerButtonSource(false), this, {4, 4});
     this->bannerButton_->hide();
     QObject::connect(this->bannerButton_, &Button::leftClicked, this->split_,
                      &Split::toggleBannerVisibility);
@@ -1964,14 +1981,13 @@ void SplitHeader::cycleSendTarget()
     }
 }
 
-// satorino: the arrow points in the direction of the action.
+// satorino: the icon shows the action, x to hide and + to show.
 void SplitHeader::updateBannerButton(bool available, bool collapsed)
 {
     this->offerBannerToggle_ = available || collapsed;
     if (this->offerBannerToggle_)
     {
-        this->bannerButton_->setText(collapsed ? QStringLiteral("\u25BE")
-                                               : QStringLiteral("\u25B4"));
+        this->bannerButton_->setSource(bannerButtonSource(collapsed));
         const auto action =
             collapsed ? QStringLiteral("Show pinned messages, predictions and polls")
                       : QStringLiteral("Hide pinned messages, predictions and polls");

@@ -177,6 +177,7 @@ public:
         QString pinId;
         QString messageId;
         QString text;
+        QString emotes;  // satorino: IRC emotes tag for text
         QString authorId;
         QString authorName;
         QString authorLogin;

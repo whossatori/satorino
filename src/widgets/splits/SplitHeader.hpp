@@ -94,7 +94,7 @@ private:
 
     // satorino: narrow headers expose the same action in the menu.
     void fitBannerButton();
-    LabelButton *bannerButton_{};
+    SvgButton *bannerButton_{};
     bool offerBannerToggle_{};
     DrawnButton *dropdownButton_{};
     Label *titleLabel_{};

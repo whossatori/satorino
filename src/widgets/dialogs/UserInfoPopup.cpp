@@ -1960,14 +1960,20 @@ void UserInfoPopup::themeChangedEvent()
     }
 }
 
-// satorino: mask the entire window without changing drag, pin or resize flags.
+// satorino: round the entire window without changing drag, pin or resize flags.
 void UserInfoPopup::updateUsercardCorners()
 {
-    const auto platform = QGuiApplication::platformName();
+#ifdef Q_OS_WIN
+    // A mask can't have smooth edges, so Windows 11 rounds the window itself.
+    // Windows 10 has no equivalent and keeps square corners.
+    if (this->closeAutomatically_ || this->hasCustomWindowFrame())
+    {
+        this->setNativeRoundedCorners(getSettings()->roundedUsercardCorners &&
+                                      !this->isMaximized());
+    }
+#else
     const bool supported =
-        (platform == "windows" && (this->closeAutomatically_ ||
-                                   this->hasCustomWindowFrame())) ||
-        (platform == "xcb" && this->closeAutomatically_);
+        QGuiApplication::platformName() == "xcb" && this->closeAutomatically_;
     if (!getSettings()->roundedUsercardCorners || !supported ||
         this->isMaximized() || this->size().isEmpty())
     {
@@ -1993,6 +1999,7 @@ void UserInfoPopup::updateUsercardCorners()
     this->cornerFrame_->raise();
     this->cornerFrame_->show();
     this->cornerFrame_->update();
+#endif
 }
 
 void UserInfoPopup::resizeEvent(QResizeEvent *event)

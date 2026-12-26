@@ -8,6 +8,7 @@
 #include "controllers/accounts/AccountController.hpp"
 #include "messages/layouts/MessageLayoutContext.hpp"
 #include "messages/layouts/MessageLayoutElement.hpp"
+#include "messages/Message.hpp"
 #include "messages/MessageBuilder.hpp"
 #include "messages/MessageElement.hpp"
 #include "mocks/BaseApplication.hpp"
@@ -44,6 +45,22 @@ public:
     {
         return &this->accounts;
     }
+
+    IStreamerMode *getStreamerMode() override
+    {
+        return &this->switchableStreamerMode;
+    }
+
+    // satorino
+    class SwitchableStreamerMode : public DisabledStreamerMode
+    {
+    public:
+        bool enabled = false;
+        bool isEnabled() const override
+        {
+            return this->enabled;
+        }
+    } switchableStreamerMode;
 
     AccountController accounts;
     WindowManager windowManager;
@@ -201,4 +218,46 @@ TEST(MessageLayout, MeasurementDoesNotKeepFreedElements)
     EXPECT_TRUE(layout.layout(test.context(WIDTH / 6), false));
     EXPECT_TRUE(layout.hasCache());
     EXPECT_EQ(layout.getHeight(), narrowHeight);
+}
+
+// satorino: lists posted before streamer mode have to go too, and come back.
+TEST(MessageLayout, StreamerModeHidesExistingJoinParts)
+{
+    MockApplication app;
+    app.settings.streamerModeHideJoinsParts = true;
+
+    const auto makeLayout = [](MessageFlags flags) {
+        MessageBuilder builder;
+        builder.emplace<TextElement>("Users joined: a, b",
+                                     MessageElementFlag::Text);
+        builder->flags.set(flags);
+        return std::make_unique<MessageLayout>(builder.release());
+    };
+    const auto joined = makeLayout(MessageFlag::JoinPart);
+    const auto other = makeLayout(MessageFlag::System);
+
+    MessageColors colors;
+    const auto height = [&](MessageLayout &layout) {
+        layout.flags.set(MessageLayoutFlag::RequiresLayout);
+        layout.layout(
+            {
+                .messageColors = colors,
+                .flags = MessageElementFlag::Text,
+                .width = WIDTH,
+                .message = *layout.getMessage(),
+            },
+            false);
+        return layout.getHeight();
+    };
+
+    EXPECT_GT(height(*joined), 0);
+    app.switchableStreamerMode.enabled = true;
+    EXPECT_EQ(height(*joined), 0);
+    EXPECT_GT(height(*other), 0);
+
+    app.settings.streamerModeHideJoinsParts = false;
+    EXPECT_GT(height(*joined), 0);
+    app.settings.streamerModeHideJoinsParts = true;
+    app.switchableStreamerMode.enabled = false;
+    EXPECT_GT(height(*joined), 0);
 }
