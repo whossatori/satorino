@@ -1184,6 +1184,8 @@ set(SOURCE_FILES
         widgets/settingspages/ThemesPage.hpp
         widgets/SatorinoTitleLabel.cpp
         widgets/SatorinoTitleLabel.hpp
+        widgets/layout/SatorinoWrapRow.cpp
+        widgets/layout/SatorinoWrapRow.hpp
         widgets/helper/SatorinoUsercardBanner.cpp
         widgets/helper/SatorinoUsercardBanner.hpp
         controllers/highlights/ChannelHighlightData.cpp

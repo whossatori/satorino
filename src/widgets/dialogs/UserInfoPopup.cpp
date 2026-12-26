@@ -63,6 +63,7 @@
 #include "widgets/helper/SatorinoUsercardBanner.hpp"  // satorino
 #include "widgets/helper/ScalingSpacerItem.hpp"
 #include "widgets/Label.hpp"
+#include "widgets/layout/SatorinoWrapRow.hpp"  // satorino
 #include "widgets/MarkdownLabel.hpp"
 #include "widgets/Notebook.hpp"
 #include "widgets/Scrollbar.hpp"
@@ -1654,10 +1655,9 @@ UserInfoPopup::UserInfoPopup(bool closeAutomatically, Split *split)
                                                   headerLine.getElement());
 
     // second line
-    auto user = layout.emplace<QHBoxLayout>().withoutMargin();
+    // satorino: wraps, so that the mod buttons don't widen the usercard
+    auto user = layout.emplace<SatorinoWrapRow>().withoutMargin();
     {
-        user->addStretch(1);
-
         user.emplace<QCheckBox>("Block").assign(&this->ui_.block);
         user.emplace<QCheckBox>("Ignore highlights")
             .assign(&this->ui_.ignoreHighlights);
@@ -1692,8 +1692,6 @@ UserInfoPopup::UserInfoPopup(bool closeAutomatically, Split *split)
         auto unvip = user.emplace<PixmapButton>(this);
         unvip->setPixmap(getResources().buttons.unvip);
         unvip->setScaleIndependentSize(30, 30);
-
-        user->addStretch(1);
 
         auto openWhisper = [this] {
             if (this->userName_.isEmpty() || this->split_ == nullptr ||

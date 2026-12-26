@@ -92,6 +92,7 @@ set(test_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/src/ChannelHighlightModel.cpp # satorino: shared phrase tables
     ${CMAKE_CURRENT_LIST_DIR}/src/MentionReply.cpp # satorino: mention reply target regression tests
     ${CMAKE_CURRENT_LIST_DIR}/src/RedeemData.cpp # satorino: reward pins/cache/persistence
+    ${CMAKE_CURRENT_LIST_DIR}/src/SatorinoWrapRow.cpp # satorino: usercard button row wrapping
     ${CMAKE_CURRENT_LIST_DIR}/src/RedeemAuto.cpp # satorino: auto redeem timing, limits and errors
     ${CMAKE_CURRENT_LIST_DIR}/src/MentionTabs.cpp # satorino: custom mentions tab routing and storage
     ${CMAKE_CURRENT_LIST_DIR}/src/RedeemVisibility.cpp # satorino: filter defaults/toggles and pin enablement

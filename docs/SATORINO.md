@@ -1193,6 +1193,13 @@ native mask clips all children at a scaled six-pixel radius. Pinning an auto-clo
 card keeps the same frame. Keep native decorations on non-frameless X11
 cards and leave Wayland and macOS unchanged.
 
+## Usercard width
+
+The row with Block, Notes and the mod buttons is a `SatorinoWrapRow`. It
+continues on a second line instead of widening the usercard, so other people's
+usercards can be as narrow as your own. Timeout buttons don't wrap; many custom
+ones still set the minimum width.
+
 ## Usercard banner
 
 Satorino > Appearance > Show profile banner on usercards
