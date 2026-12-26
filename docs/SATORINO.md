@@ -1661,6 +1661,34 @@ switch is Settings -> satorino -> Channel point redeems -> Enable auto redeem
 `util/RedeemAuto` has the decisions, `controllers/redeems/SatorinoAutoRedeem`
 the timer and requests.
 
+## Badge farmer
+
+Settings -> Badges earns Twitch's global event badges by watching streams that
+aren't open anywhere. It's off by default, and turning it on always shows a
+warning first: Twitch doesn't support this. The method comes from
+[twitch-badge-farmer](https://github.com/FrostyDeFreeze/twitch-badge-farmer)
+(MIT, credited in About).
+
+- It farms the ticked badges, or all of them if none are ticked.
+- It only uses the selected Twitch account, with the login saved in Moltorino's
+  settings, and watches one stream at a time.
+- "Turn off when it's finished" (default) turns it off once no wanted badge is
+  left. Badges that haven't started only count as left if they were ticked.
+  Otherwise it stays on and also takes badges that are released later.
+- Many badges need minutes on several days. It waits until the next day counts.
+- Badges that need a sub, a purchase, luck or something else than watching
+  aren't bought or unlocked. They show why they're locked or aren't listed.
+
+How it works: the badges come from `api.streamdatabase.com`, progress and owned
+badges from Twitch every minute. Every 20 seconds it loads the playlist of the
+smallest quality and sends a HEAD request for each segment, so no video is
+downloaded. A channel without new minutes for 6 minutes is left for 30 minutes.
+After three of those the badge waits for an hour.
+
+`util/BadgeFarm` has the rules (tested), `controllers/badges/BadgeFarmer` the
+timer and requests, `widgets/settingspages/SatorinoBadgesPage` the tab. Settings
+are under `/satorino/badgeFarmer/`.
+
 ## Custom mentions tabs
 
 Settings -> satorino -> Mentions tabs (or the channel picker, under Mentions)

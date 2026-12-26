@@ -180,6 +180,10 @@ AboutPage::AboutPage()
             addLicense(form.getElement(), "Unicode",
                        "https://www.unicode.org/copyright.html",
                        ":/licenses/unicode.txt");
+            // satorino: the badge farmer is based on it
+            addLicense(form.getElement(), "twitch-badge-farmer",
+                       "https://github.com/FrostyDeFreeze/twitch-badge-farmer",
+                       ":/licenses/twitch-badge-farmer.txt");
 #ifdef CHATTERINO_WITH_SPELLCHECK
             addLicense(form.getElement(), "Hunspell",
                        "https://hunspell.github.io", ":/licenses/hunspell.txt");

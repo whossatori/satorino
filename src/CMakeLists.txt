@@ -1205,6 +1205,12 @@ set(SOURCE_FILES
         util/MentionReply.cpp
         util/MentionReply.hpp
         widgets/splits/SplitInputSatorino.cpp
+        util/BadgeFarm.cpp
+        util/BadgeFarm.hpp
+        controllers/badges/BadgeFarmer.cpp
+        controllers/badges/BadgeFarmer.hpp
+        widgets/settingspages/SatorinoBadgesPage.cpp
+        widgets/settingspages/SatorinoBadgesPage.hpp
         util/RedeemData.cpp
         util/RedeemData.hpp
         util/RedeemAuto.cpp

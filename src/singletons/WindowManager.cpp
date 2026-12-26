@@ -8,6 +8,7 @@
 #include "common/Args.hpp"
 #include "common/Channel.hpp"
 #include "common/QLogging.hpp"
+#include "controllers/badges/BadgeFarmer.hpp"  // satorino
 #include "controllers/flags/SatorinoSuspiciousUsers.hpp"  // satorino: native status relayout
 #include "controllers/raids/SatorinoRaidController.hpp"  // satorino: outgoing raid tabs
 #include "controllers/redeems/SatorinoAutoRedeem.hpp"  // satorino
@@ -881,6 +882,8 @@ void WindowManager::initialize()
         std::make_unique<satorino::RaidController>(*this);  // satorino
     // satorino: starred channel point rewards; owned by this object
     new satorino::AutoRedeemController(this);
+    // satorino: earns Twitch badges; owned by this object
+    new satorino::BadgeFarmer(this);
 }
 
 // satorino: context-guarded shared raid-feed delivery.

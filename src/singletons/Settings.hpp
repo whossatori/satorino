@@ -1436,6 +1436,18 @@ public:
     ChatterinoSetting<QStringList> satorinoEmotePriority = {
         "/satorino/emotes/priority", {}};
 
+    // satorino: earns Twitch badges by watching streams, see BadgeFarmer.hpp
+    BoolSetting satorinoBadgeFarmerEnabled = {"/satorino/badgeFarmer/enabled",
+                                              false};
+    BoolSetting satorinoBadgeFarmerStopWhenDone = {
+        "/satorino/badgeFarmer/stopWhenDone", true};
+    // "<set ID>:<version>"; all badges if empty
+    ChatterinoSetting<QStringList> satorinoBadgeFarmerBadges = {
+        "/satorino/badgeFarmer/badges", {}};
+    // When it was turned on, in milliseconds since the epoch
+    QStringSetting satorinoBadgeFarmerSince = {"/satorino/badgeFarmer/since",
+                                               ""};
+
     // satorino: custom mentions tabs, see MentionTabData.hpp
     BoolSetting satorinoMentionTabsEnabled = {"/satorino/mentions/tabsEnabled",
                                               true};
