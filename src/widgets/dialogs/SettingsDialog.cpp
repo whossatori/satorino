@@ -259,7 +259,6 @@ void SettingsDialog::addTabs()
     // clang-format off
     this->addTab([]{return new GeneralPage;},          "General",        ":/settings/about.svg", SettingsTabId::General);
     this->addTab([]{return new SatorinoPage;},         "satorino",       ":/settings/satorino.png", SettingsTabId::Satorino); // satorino: fork settings
-    this->addTab([]{return new SatorinoBadgesPage;},   "Badges",         ":/buttons/badge-darkMode.svg"); // satorino: badge farmer
     this->addTab([]{return new LeafyrinoPage;},        "Leafyrino",      ":/settings/leafyrino.png", SettingsTabId::Leafyrino);
     this->addTab([]{return new MoltorinoPage;},        "Moltorino",      ":/settings/moltorino.svg", SettingsTabId::Moltorino);
     this->addTab([]{return new TechnorinoPage;},       "Technorino",     technorinoIconPath, SettingsTabId::Technorino);
@@ -273,6 +272,7 @@ void SettingsDialog::addTabs()
     this->addTab([]{return new FiltersPage;},          "Filters",        ":/settings/filters.svg");
     // satorino: Themes page (see docs/SATORINO.md)
     this->addTab([]{return new ThemesPage;},           "Themes",         ":/settings/themes.svg");
+    this->addTab([]{return new SatorinoBadgesPage;},   "Badges",         ":/buttons/badge-darkMode.svg"); // satorino: badge farmer
     this->ui_.tabContainer->addSpacing(16);
     this->addTab([]{return new KeyboardSettingsPage;}, "Hotkeys",        ":/settings/keybinds.svg");
     this->addTab([]{return new ModerationPage;},       "Moderation",     ":/settings/moderation.svg", SettingsTabId::Moderation);

@@ -5000,11 +5000,9 @@ void UserInfoPopup::openVanityPage()
         return;
     }
 
-    QUrl url("https://vanity.zonian.dev/");
-    QUrlQuery query;
-    query.addQueryItem("u", this->userName_);
-    url.setQuery(query);
-    QDesktopServices::openUrl(url);
+    // satorino: the site moved
+    QDesktopServices::openUrl(
+        QUrl(u"https://vanity.chat/user/"_s + this->userName_));
 }
 
 void UserInfoPopup::showNameHistoryMenu()

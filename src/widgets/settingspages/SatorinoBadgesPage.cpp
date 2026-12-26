@@ -35,7 +35,10 @@ using namespace Qt::StringLiterals;
 constexpr int ICON_SIZE = 36;
 constexpr QSize IMAGE_SIZE{72, 72};
 
-/// Shows a badge once its image is loaded
+constexpr int IMAGE_RETRIES = 3;
+
+/// Shows a badge. Like in the badge picker of the chat input, the image loads
+/// right away, even if the badge is scrolled out of view.
 class BadgeIcon final : public QWidget
 {
 public:
@@ -48,11 +51,20 @@ public:
         this->setFixedSize(ICON_SIZE, ICON_SIZE);
         this->connections_.managedConnect(
             getApp()->getWindows()->layoutRequested, [this](Channel *) {
-                if (!this->painted_)
-                {
-                    this->update();
-                }
+                this->refreshImage();
             });
+        this->refreshImage();
+    }
+
+    /// Tries again if the image failed to load
+    void retry()
+    {
+        if (!this->loaded_ && this->image_->isEmpty() &&
+            this->retries_ < IMAGE_RETRIES)
+        {
+            this->retries_++;
+            this->image_->retryIfFailed();
+        }
     }
 
 protected:
@@ -63,7 +75,7 @@ protected:
         painter.setRenderHint(QPainter::SmoothPixmapTransform);
 
         const auto pixmap = this->image_->pixmapOrLoad();
-        this->painted_ = pixmap.has_value();
+        this->loaded_ = pixmap.has_value();
         if (pixmap)
         {
             painter.drawPixmap(this->rect(), *pixmap, pixmap->rect());
@@ -75,8 +87,18 @@ protected:
     }
 
 private:
+    void refreshImage()
+    {
+        if (!this->loaded_ && this->image_->pixmapOrLoad())
+        {
+            this->loaded_ = true;
+            this->update();
+        }
+    }
+
     ImagePtr image_;
-    bool painted_ = false;
+    bool loaded_ = false;
+    int retries_ = 0;
     pajlada::Signals::SignalHolder connections_;
 };
 
@@ -192,8 +214,7 @@ SatorinoBadgesPage::SatorinoBadgesPage()
         getSettings()->satorinoBadgeFarmerBadges = QStringList{};
     });
 
-    this->empty_ =
-        makeText(u"The badges show up here once they're loaded."_s, this);
+    this->empty_ = makeText(u"Loading badges..."_s, this);
     layout->addWidget(this->empty_);
 
     auto *scroll = new QScrollArea(this);
@@ -326,6 +347,16 @@ void SatorinoBadgesPage::refresh()
                                    : u"Turned off"_s);
     }
 
+    // Show the badges once everything about them is known, so that they don't
+    // jump between the sections.
+    const bool loading = farmer->isLoading();
+    this->empty_->setVisible(loading);
+    this->list_->setVisible(!loading);
+    if (loading)
+    {
+        return;
+    }
+
     std::vector<const BadgeFarmer::Item *> items;
     for (const auto &item : farmer->items())
     {
@@ -346,7 +377,6 @@ void SatorinoBadgesPage::refresh()
         this->layoutKeys_ = layoutKeys;
         this->rebuildRows(items);
     }
-    this->empty_->setVisible(items.empty());
 
     // The rows are in the same order.
     const auto active = farmer->activeKey();
@@ -360,6 +390,7 @@ void SatorinoBadgesPage::refresh()
         }
         const auto &row = this->rows_[i];
         row.info->setText(text);
+        row.retryImage();
         row.progress->setRange(0, std::max(1, item.state.totalRequired()));
         row.progress->setValue(item.state.totalWatched());
     }
@@ -431,7 +462,8 @@ void SatorinoBadgesPage::addRow(const BadgeFarmer::Item &item)
     column->addWidget(info);
     column->addWidget(progress);
 
-    layout->addWidget(new BadgeIcon(badge.image, widget), 0, Qt::AlignTop);
+    auto *icon = new BadgeIcon(badge.image, widget);
+    layout->addWidget(icon, 0, Qt::AlignTop);
     layout->addLayout(column, 1);
     this->listLayout_->addWidget(widget);
 
@@ -444,6 +476,10 @@ void SatorinoBadgesPage::addRow(const BadgeFarmer::Item &item)
         .selected = selected,
         .info = info,
         .progress = progress,
+        .retryImage =
+            [icon] {
+                icon->retry();
+            },
     });
 }
 

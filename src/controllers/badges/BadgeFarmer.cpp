@@ -260,6 +260,15 @@ const std::vector<BadgeFarmer::Item> &BadgeFarmer::items() const
     return this->items_;
 }
 
+bool BadgeFarmer::isLoading() const
+{
+    if (this->catalog_.empty())
+    {
+        return this->catalogError_.isEmpty();
+    }
+    return this->accountLoadedAt_ == 0 && this->accountError_.isEmpty();
+}
+
 QString BadgeFarmer::status() const
 {
     if (!this->catalogError_.isEmpty())

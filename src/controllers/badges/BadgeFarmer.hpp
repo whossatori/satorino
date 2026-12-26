@@ -54,6 +54,8 @@ public:
     void refresh();
 
     const std::vector<Item> &items() const;
+    /// The badges or what the account has of them aren't known yet
+    bool isLoading() const;
     /// What it's doing right now, or what went wrong
     QString status() const;
     /// The badge that's being earned. Empty if there's none.

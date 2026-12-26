@@ -1689,6 +1689,14 @@ After three of those the badge waits for an hour.
 timer and requests, `widgets/settingspages/SatorinoBadgesPage` the tab. Settings
 are under `/satorino/badgeFarmer/`.
 
+The tab shows the list once the badges and the account are both loaded. Images
+load right away like in the chat input's badge picker, not when a row is first
+drawn, and failed ones are tried again.
+
+## Usercard vanity button
+
+Opens `https://vanity.chat/user/<login>` instead of the old site.
+
 ## Custom mentions tabs
 
 Settings -> satorino -> Mentions tabs (or the channel picker, under Mentions)

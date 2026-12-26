@@ -10,6 +10,7 @@
 #include <QString>
 #include <QStringList>
 
+#include <functional>
 #include <vector>
 
 class QCheckBox;
@@ -44,6 +45,7 @@ private:
         QCheckBox *selected{};
         QLabel *info{};
         QProgressBar *progress{};
+        std::function<void()> retryImage;
     };
 
     /// Asks before turning the farmer on
