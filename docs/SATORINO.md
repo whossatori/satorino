@@ -1162,6 +1162,10 @@ channel's 7TV, BTTV and FFZ emotes, so every place that replaces an emote set
 calls `notifyEmoteSetChanged` and the banner rebuilds its message. Keep those
 calls when syncing `TwitchChannel.cpp` and the three provider files.
 
+Pinned emotes are the same size as in chat, independent of Pinned message
+scale, which only affects text and badges. `emoteImageScale` picks an image
+sharp enough for that size, and the banner updates its height as images load.
+
 ## Usercard shape
 
 Rounded usercard corners is opt-in under Satorino > Appearance. Windows 11

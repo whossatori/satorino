@@ -50,7 +50,6 @@ constexpr int BASE_HEADER_TEXT_BOTTOM_INSET = 0;
 
 constexpr float BASE_TEXT_SCALE = 0.80f;
 constexpr float BASE_BADGE_SCALE = 0.25f;
-constexpr float BASE_EMOTE_SCALE = 0.55f;
 
 float normalizedBannerScale(float value)
 {
@@ -269,7 +268,6 @@ PinnedMessageBanner::PinnedMessageBanner(Split *split, QWidget *parent)
     this->channel_ = std::make_shared<Channel>("", Channel::Type::None);
     this->messageView_ = new ChannelView(this, split);
     this->messageView_->setOverrideScale(BASE_TEXT_SCALE);
-    this->messageView_->setOverrideEmoteScale(BASE_EMOTE_SCALE);
     this->messageView_->setCenterBadges(true);
     this->messageView_->setOverrideSeparateMessages(false);
     this->messageView_->setTransparentBackground(true);
@@ -295,6 +293,15 @@ PinnedMessageBanner::PinnedMessageBanner(Split *split, QWidget *parent)
         getApp()->getWindows()->wordFlagsChanged, [this]() {
             this->messageView_->setOverrideFlags(pinnedMessageFlags());
             this->messageView_->queueLayout();
+        });
+    // satorino: an emote's size can change once its image has loaded.
+    this->signalHolder_.managedConnect(
+        getApp()->getWindows()->layoutRequested, [this](Channel *channel) {
+            if (channel == nullptr && this->hasPin_ && this->isVisible())
+            {
+                this->updateScaling();
+                this->updateGeometry();
+            }
         });
     this->messageView_->setCollapseMessages(true);
 
@@ -809,11 +816,10 @@ void PinnedMessageBanner::updateScaling()
         this->messageView_->setOverrideBadgeScale(badgeScale);
     }
 
-    const float emoteScale = BASE_EMOTE_SCALE * combined;
-    if (!sameOptionalFloat(this->messageView_->getOverrideEmoteScale(),
-                           emoteScale))
+    // satorino: emotes are the same size as in chat, whatever the text scale.
+    if (!sameOptionalFloat(this->messageView_->getOverrideEmoteScale(), s))
     {
-        this->messageView_->setOverrideEmoteScale(emoteScale);
+        this->messageView_->setOverrideEmoteScale(s);
     }
 
     if (this->messageLayout_ != nullptr)

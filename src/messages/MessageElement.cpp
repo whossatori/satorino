@@ -224,6 +224,19 @@ EmotePtr getYouTubeBadge()
     return ptr;
 }
 
+// satorino: views can draw emotes larger than their text, like pinned messages.
+// Pick the image for the size the emote is drawn at so it stays sharp.
+float emoteImageScale(const MessageLayoutContainer &container,
+                      MessageElementFlags flags)
+{
+    if (flags.hasAny(MessageElementFlag::Badges))
+    {
+        return container.getImageScale();
+    }
+    return container.getImageScale() *
+           (container.getEmoteScale() / container.getScale());
+}
+
 }  // namespace
 
 MessageElement::MessageElement(MessageElementFlags flags)
@@ -488,7 +501,7 @@ void EmoteElement::addToContainer(MessageLayoutContainer &container,
         else
         {
             image = this->emote_->images.getImageOrLoaded(
-                container.getImageScale());
+                emoteImageScale(container, this->getFlags()));
         }
 
         if (image->isEmpty())
@@ -665,7 +678,8 @@ void LayeredEmoteElement::addToContainer(MessageLayoutContainer &container,
 
     if (ctx.flags.has(MessageElementFlag::EmoteImage))
     {
-        auto images = this->getLoadedImages(container.getImageScale());
+        auto images = this->getLoadedImages(
+            emoteImageScale(container, this->getFlags()));
         struct Part {
             EmotePtr icon;
             QString copyText;
@@ -742,7 +756,7 @@ void LayeredEmoteElement::addToContainer(MessageLayoutContainer &container,
                         part.icon, this->getFlags(), this->textElementColor_);
                 }
                 const auto image = part.icon->images.getImageOrLoaded(
-                    container.getImageScale());
+                    emoteImageScale(container, this->getFlags()));
                 if (image->isEmpty())
                 {
                     data.textFallbacks.resize(
