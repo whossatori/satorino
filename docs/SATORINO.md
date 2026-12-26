@@ -443,6 +443,23 @@ the frame/delay state, or lazily starts decoding if it has never loaded.
 It does not depend on 7TV settings. All title behavior remains unverified
 on Windows until the compile and runtime checks are run.
 
+### 7TV paints on the title
+
+Two options below that toggle replace the default animation with a 7TV paint:
+
+- **Use my 7TV paint for the title** (`/satorino/title/useOwnPaint`, off by
+  default) follows the paint the current Twitch account has equipped, or the
+  Kick account when Twitch is logged out.
+- **Custom title paint ID** (`/satorino/title/paintId`) takes a paint ID or a
+  link containing one.
+
+The account's own paint wins, then the custom ID, then the satorino animation.
+The animation also stays while a paint loads or if it can't be found. Changes
+arrive through the event API (`SeventvPaints::paintsChanged`) and a lookup of
+the account every five minutes. Unknown paints are fetched by ID from the 7TV
+v3 GQL API, which uses the same format as event API definitions. The label
+draws them with `Paint::getPixmap`, like painted usernames.
+
 ### Per-channel highlight matching and persistence
 
 Channel phrase lists are stored as an object at /satorino/highlights/channels,
@@ -1174,6 +1191,16 @@ a mask can't have smooth edges. Windows 10 keeps square corners. On X11 a
 native mask clips all children at a scaled six-pixel radius. Pinning an auto-close
 card keeps the same frame. Keep native decorations on non-frameless X11
 cards and leave Wayland and macOS unchanged.
+
+## Usercard banner
+
+Satorino > Appearance > Show profile banner on usercards
+(`/satorino/usercard/showBanner`, on by default) draws the user's Twitch
+banner behind the usercard header. `SatorinoUsercardBanner` isn't part of the
+layout: it spans from the top to the line above the action buttons and fades
+out towards it. The URL comes from Twitch's public GQL without a token. Kick
+and YouTube usercards have no banner, and streamer mode hides it together
+with usercard avatars.
 
 ## Side tabs and live previews
 

@@ -1,6 +1,8 @@
 #include "providers/seventv/SeventvPaints.hpp"
 
 #include "Application.hpp"
+#include "common/network/NetworkRequest.hpp"
+#include "common/network/NetworkResult.hpp"
 #include "messages/Image.hpp"
 #include "providers/seventv/eventapi/Dispatch.hpp"
 #include "providers/seventv/paints/LinearGradientPaint.hpp"
@@ -13,6 +15,8 @@
 #include "util/PostToThread.hpp"
 #include "util/Variant.hpp"
 
+#include <QJsonObject>
+#include <QRegularExpression>
 #include <QUrlQuery>
 
 #include <chrono>
@@ -164,6 +168,63 @@ std::shared_ptr<Paint> SeventvPaints::getPaint(const QString &userName,
     return it->second;
 }
 
+QString SeventvPaints::normalizePaintID(const QString &input)
+{
+    // 7TV IDs are ULIDs: 26 characters of Crockford base 32.
+    static const QRegularExpression pattern(
+        u"\\b[0-7][0-9A-HJKMNP-TV-Z]{25}\\b"_s,
+        QRegularExpression::CaseInsensitiveOption);
+    return pattern.match(input).captured().toUpper();
+}
+
+std::shared_ptr<Paint> SeventvPaints::findPaint(const QString &paintID) const
+{
+    std::shared_lock lock(this->mutex_);
+
+    const auto it = this->knownPaints_.find(paintID);
+    return it == this->knownPaints_.end() ? nullptr : it->second;
+}
+
+void SeventvPaints::fetchPaint(const QString &paintID)
+{
+    // The v3 API answers in the same format as the event API's definitions.
+    const QJsonObject payload{
+        {"query",
+         u"query SatorinoPaint($list: [ObjectID!]) { cosmetics(list: $list) "
+         "{ paints { id name function color angle image_url repeat "
+         "stops { at color } "
+         "shadows { x_offset y_offset radius color } } } }"_s},
+        {"variables", QJsonObject{{"list", QJsonArray{paintID}}}},
+    };
+    NetworkRequest("https://7tv.io/v3/gql", NetworkRequestType::Post)
+        .timeout(30000)
+        .json(payload)
+        .onSuccess([paintID](const NetworkResult &result) {
+            auto *app = tryGetApp();
+            if (!app)
+            {
+                return;
+            }
+            const auto paints = result.parseJson()
+                                    .value("data")
+                                    .toObject()
+                                    .value("cosmetics")
+                                    .toObject()
+                                    .value("paints")
+                                    .toArray();
+            for (const auto &value : paints)
+            {
+                const auto paint = value.toObject();
+                if (paint["id"].toString() == paintID)
+                {
+                    app->getSeventvPaints()->addPaint(paint);
+                    app->getSeventvPaints()->paintsChanged.invoke();
+                }
+            }
+        })
+        .execute();
+}
+
 bool SeventvPaints::isPaintHidden(const QString &paintID) const
 {
     std::shared_lock lock(this->mutex_);
@@ -272,6 +333,7 @@ void SeventvPaints::addPaint(const QJsonObject &paintJson)
             if (auto *app = tryGetApp())
             {
                 app->getWindows()->invalidateChannelViewBuffers();
+                app->getSeventvPaints()->paintsChanged.invoke();
             }
         });
     }
@@ -336,6 +398,8 @@ void SeventvPaints::assignPaintToUsers(
     {
         postToThread([] {
             getApp()->getWindows()->invalidateChannelViewBuffers();
+            // satorino: the title may be showing this paint
+            getApp()->getSeventvPaints()->paintsChanged.invoke();
         });
     }
 }
@@ -374,6 +438,8 @@ void SeventvPaints::clearPaintFromUsers(
         DebugCount::decrease(DebugObject::SeventvPaintAssignments, nRemoved);
         postToThread([] {
             getApp()->getWindows()->invalidateChannelViewBuffers();
+            // satorino: the title may be showing this paint
+            getApp()->getSeventvPaints()->paintsChanged.invoke();
         });
     }
 }

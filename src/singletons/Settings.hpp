@@ -1500,10 +1500,17 @@ public:
     // satorino: shape only the usercard, never other draggable popups.
     BoolSetting roundedUsercardCorners = {"/satorino/usercard/roundedCorners",
                                           false};
+    // satorino: the Twitch profile banner above the usercard header.
+    BoolSetting satorinoUsercardBanner = {"/satorino/usercard/showBanner",
+                                          true};
     BoolSetting satorinoTabStreamPreview = {"/satorino/tabs/streamPreview", true};
     // satorino: independent of 7TV/account settings; applied live by the label.
     BoolSetting satorinoAnimatedTitlePaint = {"/satorino/title/animatedPaint",
                                               true};
+    // satorino: replace the default title animation with a 7TV paint. The
+    // account's own paint wins over the custom ID when both are available.
+    BoolSetting satorinoTitleOwnPaint = {"/satorino/title/useOwnPaint", false};
+    QStringSetting satorinoTitlePaintId = {"/satorino/title/paintId", ""};
     QStringSetting satorinoSevenTVCDNUrl = {
         "/satorino/seventv/cdnUrl", seventv::DEFAULT_CDN_URL};
     BoolSetting satorinoSplitSubEmotesByTier = {

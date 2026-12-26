@@ -56,6 +56,7 @@ struct HelixUser;
 struct IvrSubage;
 struct IvrUserProfile;
 class LabelButton;
+class SatorinoUsercardBanner;
 class LiveIndicator;
 class Paint;
 class PixmapButton;
@@ -160,6 +161,8 @@ private:
     void loadAvatar(const QString &userID, const QString &pictureURL,
                     bool isKick);
     void loadCurrentAvatar();
+    // satorino: Twitch profile banner above the usercard header.
+    void loadBanner(const QString &login);
 
     void loadSevenTVAvatar(const QString &userID, bool isKick,
                            bool allowAvatarDownload = true);
@@ -284,6 +287,7 @@ private:
 
     class TimeoutWidget;
     struct {
+        SatorinoUsercardBanner *banner = nullptr;  // satorino
         PixmapButton *avatarButton = nullptr;
         PixmapButton *localizedNameCopyButton = nullptr;
 

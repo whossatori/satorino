@@ -60,6 +60,7 @@
 #include "widgets/helper/InvisibleSizeGrip.hpp"
 #include "widgets/helper/Line.hpp"
 #include "widgets/helper/LiveIndicator.hpp"
+#include "widgets/helper/SatorinoUsercardBanner.hpp"  // satorino
 #include "widgets/helper/ScalingSpacerItem.hpp"
 #include "widgets/Label.hpp"
 #include "widgets/MarkdownLabel.hpp"
@@ -1647,7 +1648,10 @@ UserInfoPopup::UserInfoPopup(bool closeAutomatically, Split *split)
         }
     }
 
-    layout.emplace<Line>(false);
+    auto headerLine = layout.emplace<Line>(false);
+    // satorino: profile banner behind the header, fading out above the buttons
+    this->ui_.banner = new SatorinoUsercardBanner(this->getLayoutContainer(),
+                                                  headerLine.getElement());
 
     // second line
     auto user = layout.emplace<QHBoxLayout>().withoutMargin();
@@ -2561,6 +2565,7 @@ void UserInfoPopup::setData(const QString &name,
     }
 
     this->channel_ = openingChannel;
+    this->ui_.banner->setImage({});  // satorino: never show the last user's
 
     if (!contextChannel->isEmpty())
     {
@@ -3403,6 +3408,7 @@ void UserInfoPopup::updateUserData()
         this->ui_.userIDLabel->setProperty("copy-text", user.id);
 
         this->loadCurrentAvatar();
+        this->loadBanner(user.login);  // satorino
 
         if (getSettings()->showUsercardFollowerCount)
         {
@@ -5899,6 +5905,53 @@ void UserInfoPopup::toggleUsercardFollow()
     {
         this->channel_->sendMessage(text);
     }
+}
+
+void UserInfoPopup::loadBanner(const QString &login)
+{
+    // Banners can be as explicit as avatars, so streamer mode hides both.
+    if (login.isEmpty() || !getSettings()->satorinoUsercardBanner ||
+        (getApp()->getStreamerMode()->isEnabled() &&
+         getSettings()->streamerModeHideUsercardAvatars))
+    {
+        this->ui_.banner->setImage({});
+        return;
+    }
+
+    const auto generation = this->userDataRequestGeneration_;
+    const std::weak_ptr<bool> hack = this->lifetimeHack_;
+    const auto isCurrent = [this, hack, generation] {
+        return hack.lock() && generation == this->userDataRequestGeneration_;
+    };
+
+    TwitchGql::getUserBannerUrl(
+        login,
+        [this, isCurrent](const QString &url) {
+            if (!isCurrent())
+            {
+                return;
+            }
+            if (!url.startsWith(u"https://"))
+            {
+                this->ui_.banner->setImage({});
+                return;
+            }
+            NetworkRequest(QUrl(url))
+                .cache()
+                .onSuccess([this, isCurrent](const NetworkResult &result) {
+                    if (!isCurrent())
+                    {
+                        return;
+                    }
+                    QPixmap banner;
+                    banner.loadFromData(result.getData());
+                    this->ui_.banner->setImage(banner);
+                })
+                .execute();
+        },
+        [](const QString &error) {
+            qCWarning(chatterinoTwitch) << "Error getting banner:" << error;
+        });
 }
 
 void UserInfoPopup::loadCurrentAvatar()

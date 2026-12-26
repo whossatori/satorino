@@ -3,6 +3,7 @@
 #include "providers/seventv/paints/Paint.hpp"
 #include "providers/seventv/SeventvLoad.hpp"
 
+#include <pajlada/signals/signal.hpp>
 #include <pajlada/signals/signalholder.hpp>
 #include <QJsonArray>
 #include <QString>
@@ -36,6 +37,17 @@ public:
     /// Returns nullptr for paints the user hid, unless `includeHidden` is set.
     std::shared_ptr<Paint> getPaint(const QString &userName, bool kick,
                                     bool includeHidden = false) const;
+
+    // satorino: paints for the window title.
+    /// The paint ID in `input` (an ID or a 7TV link), or an empty string.
+    static QString normalizePaintID(const QString &input);
+    /// A paint whose definition is already known, hidden or not.
+    std::shared_ptr<Paint> findPaint(const QString &paintID) const;
+    /// Asks 7TV for a paint by its normalized ID. `paintsChanged` follows once
+    /// it's known; nothing happens if it doesn't exist.
+    static void fetchPaint(const QString &paintID);
+    /// Definitions or assignments changed. Invoked on the GUI thread.
+    pajlada::Signals::NoArgSignal paintsChanged;
 
     bool isPaintHidden(const QString &paintID) const;
     /// Must be called from the GUI thread.

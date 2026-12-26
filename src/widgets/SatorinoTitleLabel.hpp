@@ -6,15 +6,24 @@
 
 #include "widgets/Label.hpp"
 
+#include <boost/signals2/connection.hpp>
+#include <QColor>
 #include <QFutureWatcher>
 #include <QImage>
+#include <QPixmap>
 #include <QPointer>
 #include <QTimer>
 
 #include <cstddef>
+#include <cstdint>
+#include <memory>
 #include <vector>
 
+class QPainter;
+
 namespace chatterino {
+
+class Paint;
 
 struct TitlePaintFrame {
     QImage image;
@@ -51,6 +60,14 @@ private:
     void pauseTimer();
     void advanceFrame();
 
+    // 7TV paint in place of the default animation: the account's own paint if
+    // that's enabled, then the custom ID, otherwise none.
+    void resetOwnPaint();
+    void requestOwnPaint();
+    void readFeedPaint();
+    void refreshPaint();
+    bool drawPaint(QPainter &painter, const QRectF &bounds, const QFont &font);
+
     QPointer<QWidget> observedWindow_;
     QFutureWatcher<TitlePaintAnimation> loader_;
     TitlePaintAnimation animation_;
@@ -61,6 +78,17 @@ private:
     bool enabled_ = true;
     bool loadRequested_ = false;
     bool finished_ = false;
+
+    std::shared_ptr<Paint> paint_;
+    // Last good rendering, for when 7TV's image was unloaded in the meantime.
+    QPixmap paintPixmap_;
+    bool paintShown_ = false;
+    QString ownPaintId_;
+    QString feedPaintId_;
+    QString requestedPaintId_;
+    std::uint64_t ownPaintGeneration_ = 0;
+    QTimer paintRefreshTimer_;
+    boost::signals2::scoped_connection accountConnection_;
 };
 
 }  // namespace chatterino

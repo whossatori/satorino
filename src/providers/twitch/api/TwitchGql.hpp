@@ -316,6 +316,11 @@ void getCurrentPin(
 void getUserByLogin(const QString &login, const QString &oauthToken,
                     std::function<void(std::optional<GqlUser>)> successCallback,
                     std::function<void(const QString &)> failureCallback);
+
+// satorino: public profile banner; empty when the channel has none.
+void getUserBannerUrl(const QString &login,
+                      std::function<void(QString)> successCallback,
+                      std::function<void(const QString &)> failureCallback);
 void banUserFromChatRoom(const QString &channelId, const QString &targetLogin,
                          const QString &reason, const QString &oauthToken,
                          std::function<void()> successCallback,

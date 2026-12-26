@@ -5,13 +5,23 @@
 #include "widgets/SatorinoTitleLabel.hpp"
 
 #include "Application.hpp"
+#include "controllers/accounts/AccountController.hpp"
+#include "providers/kick/KickAccount.hpp"
+#include "providers/kick/KickAccountManager.hpp"
+#include "providers/seventv/paints/Paint.hpp"
+#include "providers/seventv/SeventvAPI.hpp"
+#include "providers/seventv/SeventvPaints.hpp"
+#include "providers/twitch/TwitchAccount.hpp"
+#include "providers/twitch/TwitchAccountManager.hpp"
 #include "singletons/Fonts.hpp"
 #include "singletons/Settings.hpp"
+#include "singletons/WindowManager.hpp"
 
 #include <QEvent>
 #include <QFontMetricsF>
 #include <QHideEvent>
 #include <QImageReader>
+#include <QJsonObject>
 #include <QPainter>
 #include <QPixmap>
 #include <QTextOption>
@@ -23,6 +33,14 @@
 #include <utility>
 
 namespace chatterino {
+
+namespace {
+
+// 7TV only announces paint changes for channels we're present in, so check now
+// and then as well.
+constexpr int PAINT_REFRESH_INTERVAL_MS = 5 * 60 * 1000;
+
+}  // namespace
 
 TitlePaintAnimation loadSatorinoTitlePaint()
 {
@@ -71,11 +89,180 @@ SatorinoTitleLabel::SatorinoTitleLabel()
                          this->update();
                          this->syncTimer();
                      });
+
+    this->paintRefreshTimer_.setInterval(PAINT_REFRESH_INTERVAL_MS);
+    QObject::connect(&this->paintRefreshTimer_, &QTimer::timeout, this, [this] {
+        this->requestedPaintId_.clear();  // retry a failed definition
+        this->requestOwnPaint();
+        this->refreshPaint();
+    });
+    this->paintRefreshTimer_.start();
+
+    getSettings()->satorinoTitlePaintId.connect(
+        [this] {
+            this->refreshPaint();
+        },
+        this->connections_, false);
+    getSettings()->satorinoTitleOwnPaint.connect(
+        [this] {
+            this->resetOwnPaint();
+        },
+        this->connections_, false);
+    auto *accounts = getApp()->getAccounts();
+    this->accountConnection_ =
+        accounts->twitch.currentUserChanged.connect([this] {
+            this->resetOwnPaint();
+        });
+    this->connections_.managedConnect(accounts->kick.currentUserChanged,
+                                      [this] {
+                                          this->resetOwnPaint();
+                                      });
+    this->connections_.managedConnect(
+        getApp()->getSeventvPaints()->paintsChanged, [this] {
+            this->readFeedPaint();
+            this->refreshPaint();
+        });
+    auto *windows = getApp()->getWindows();
+    this->connections_.managedConnect(windows->gifRepaintRequested, [this] {
+        if (this->paint_ && this->paint_->animated())
+        {
+            this->update();
+        }
+    });
+    // Sent once a paint's image has loaded.
+    this->connections_.managedConnect(windows->layoutRequested,
+                                      [this](Channel *) {
+                                          if (this->paint_ &&
+                                              !this->paintShown_)
+                                          {
+                                              this->update();
+                                          }
+                                      });
+}
+
+void SatorinoTitleLabel::resetOwnPaint()
+{
+    ++this->ownPaintGeneration_;
+    this->ownPaintId_.clear();
+    this->feedPaintId_.clear();
+    this->readFeedPaint();
+    this->requestOwnPaint();
+    this->refreshPaint();
+}
+
+void SatorinoTitleLabel::requestOwnPaint()
+{
+    if (!this->enabled_ || !getSettings()->satorinoTitleOwnPaint)
+    {
+        return;
+    }
+
+    const QPointer<SatorinoTitleLabel> self(this);
+    auto onUser = [self, generation = ++this->ownPaintGeneration_](
+                      const QJsonObject &json, const auto & /*data*/) {
+        if (!self || self->ownPaintGeneration_ != generation)
+        {
+            return;
+        }
+        self->ownPaintId_ = SeventvPaints::normalizePaintID(
+            json.value("user")
+                .toObject()
+                .value("style")
+                .toObject()
+                .value("paint_id")
+                .toString());
+        self->refreshPaint();
+    };
+    // On errors (including no 7TV account) keep whatever is known.
+    auto onError = [](const auto & /*result*/) {};
+
+    auto *accounts = getApp()->getAccounts();
+    if (const auto twitch = accounts->twitch.getCurrent(); !twitch->isAnon())
+    {
+        getApp()->getSeventvAPI()->getUserByTwitchID(twitch->getUserId(),
+                                                     onUser, onError);
+    }
+    else if (const auto kick = accounts->kick.current(); !kick->isAnonymous())
+    {
+        getApp()->getSeventvAPI()->getUserByKickID(kick->userID(), onUser,
+                                                   onError);
+    }
+}
+
+void SatorinoTitleLabel::readFeedPaint()
+{
+    if (!getSettings()->satorinoTitleOwnPaint)
+    {
+        return;
+    }
+
+    auto *accounts = getApp()->getAccounts();
+    const auto *paints = getApp()->getSeventvPaints();
+    std::shared_ptr<Paint> paint;
+    if (const auto twitch = accounts->twitch.getCurrent(); !twitch->isAnon())
+    {
+        paint = paints->getPaint(twitch->getUserName().toLower(), false, true);
+    }
+    else if (const auto kick = accounts->kick.current(); !kick->isAnonymous())
+    {
+        paint = paints->getPaint(kick->username().toLower(), true, true);
+    }
+
+    const auto id = paint ? paint->id : QString{};
+    if (id == this->feedPaintId_)
+    {
+        return;
+    }
+    this->feedPaintId_ = id;
+    if (id.isEmpty())
+    {
+        // Taken off, or only this session's assignment ended: ask 7TV.
+        this->requestOwnPaint();
+        return;
+    }
+    ++this->ownPaintGeneration_;  // newer than any answer still on its way
+    this->ownPaintId_ = id;
+}
+
+void SatorinoTitleLabel::refreshPaint()
+{
+    std::shared_ptr<Paint> paint;
+    if (this->enabled_)
+    {
+        const auto *paints = getApp()->getSeventvPaints();
+        auto id = getSettings()->satorinoTitleOwnPaint ? this->ownPaintId_
+                                                       : QString{};
+        if (id.isEmpty())
+        {
+            id = SeventvPaints::normalizePaintID(
+                getSettings()->satorinoTitlePaintId);
+        }
+        if (!id.isEmpty())
+        {
+            paint = paints->findPaint(id);
+            if (!paint && this->requestedPaintId_ != id)
+            {
+                this->requestedPaintId_ = id;
+                SeventvPaints::fetchPaint(id);
+            }
+        }
+    }
+    if (paint == this->paint_)
+    {
+        return;
+    }
+    this->paint_ = std::move(paint);
+    this->paintPixmap_ = {};
+    this->paintShown_ = false;
+    this->syncTimer();
+    this->update();
 }
 
 void SatorinoTitleLabel::setPaintEnabled(bool enabled)
 {
     this->enabled_ = enabled;
+    this->requestOwnPaint();
+    this->refreshPaint();
     this->loadIfNeeded();
     this->syncTimer();
     this->update();
@@ -133,7 +320,8 @@ bool SatorinoTitleLabel::eventFilter(QObject *watched, QEvent *event)
 
 bool SatorinoTitleLabel::canAnimate() const
 {
-    return this->enabled_ && this->isVisible() && this->window()->isVisible() &&
+    return this->enabled_ && !this->paintShown_ && this->isVisible() &&
+           this->window()->isVisible() &&
            !this->window()->isMinimized() && this->animation_.frames.size() > 1;
 }
 
@@ -199,6 +387,7 @@ QFont SatorinoTitleLabel::titleFont() const
 
 void SatorinoTitleLabel::updateSize()
 {
+    this->paintPixmap_ = {};
     this->currentPadding_ = this->basePadding_.toMarginsF() * this->scale();
     const QFontMetricsF metrics(this->titleFont());
     const auto width = metrics.horizontalAdvance(this->getText()) +
@@ -213,6 +402,39 @@ void SatorinoTitleLabel::updateSize()
     this->update();
 }
 
+bool SatorinoTitleLabel::drawPaint(QPainter &painter, const QRectF &bounds,
+                                   const QFont &font)
+{
+    if (!this->enabled_ || !this->paint_)
+    {
+        return false;
+    }
+
+    const auto dpr = static_cast<float>(this->devicePixelRatioF());
+    if (this->paint_->ready())
+    {
+        // Rendered like a painted username, including its shadows.
+        const auto twitchColor =
+            getApp()->getAccounts()->twitch.getCurrent()->color();
+        const auto color = twitchColor.isValid()
+                               ? twitchColor
+                               : this->palette().windowText().color();
+        this->paintPixmap_ =
+            this->paint_->getPixmap(this->getText(), font, color, bounds.size(),
+                                    this->scale(), dpr, true);
+    }
+    if (this->paintPixmap_.isNull())
+    {
+        return false;  // still loading, keep the default animation
+    }
+    this->paintShown_ = true;
+    // Stay on whole device pixels so the glyphs remain sharp.
+    painter.drawPixmap(QPointF(std::round(bounds.left() * dpr) / dpr,
+                               std::round(bounds.top() * dpr) / dpr),
+                       this->paintPixmap_);
+    return true;
+}
+
 void SatorinoTitleLabel::paintEvent(QPaintEvent * /*event*/)
 {
     QPainter painter(this);
@@ -224,6 +446,11 @@ void SatorinoTitleLabel::paintEvent(QPaintEvent * /*event*/)
                         metrics.horizontalAdvance(this->getText()),
                         metrics.height());
     if (bounds.isEmpty())
+    {
+        return;
+    }
+
+    if (this->drawPaint(painter, bounds, font))
     {
         return;
     }

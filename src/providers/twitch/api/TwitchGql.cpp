@@ -2146,6 +2146,44 @@ void TwitchGql::getUserByLogin(
         .execute();
 }
 
+void TwitchGql::getUserBannerUrl(
+    const QString &login, std::function<void(QString)> successCallback,
+    std::function<void(const QString &)> failureCallback)
+{
+    static constexpr char QUERY[] = R"(
+        query SatorinoUserBanner($login: String!) {
+            user(login: $login) {
+                bannerImageURL
+            }
+        }
+    )";
+
+    QJsonObject variables;
+    variables.insert("login", login);
+
+    // The banner is public, so no token is sent.
+    makeGqlRequest(QUERY, variables, QString{})
+        .onSuccess(
+            [successCallback, failureCallback](const NetworkResult &result) {
+                const auto root = result.parseJsonValue();
+                const auto gqlError = extractFirstGqlErrorMessage(root);
+                if (!gqlError.isEmpty())
+                {
+                    failureCallback("Twitch API Error: " + gqlError);
+                    return;
+                }
+                successCallback(payloadDataObject(root)
+                                    .value("user")
+                                    .toObject()
+                                    .value("bannerImageURL")
+                                    .toString());
+            })
+        .onError([failureCallback](const NetworkResult &result) {
+            failureCallback("Network Error: " + result.formatError());
+        })
+        .execute();
+}
+
 void TwitchGql::followUser(const QString &targetId, const QString &oauthToken,
                            std::function<void()> successCallback,
                            std::function<void(const QString &)> failureCallback)

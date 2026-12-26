@@ -84,6 +84,12 @@ void SatorinoPage::initLayout(GeneralPageView &layout)
                             getSettings()->roundedUsercardCorners)
         ->setTooltip("Available on Windows 11 and frameless X11 usercards.")
         ->addTo(layout);
+    SettingWidget::checkbox("Show profile banner on usercards",
+                            getSettings()->satorinoUsercardBanner)
+        ->setTooltip("Show the user's Twitch banner behind the top of "
+                     "the usercard. Hidden with usercard avatars in streamer mode.")
+        ->addKeywords({"usercard", "banner", "Twitch"})
+        ->addTo(layout);
     SettingWidget::checkbox("Show live stream previews on tab hover",
                             getSettings()->satorinoTabStreamPreview)
         ->setTooltip("Show the stream header preview without switching tabs.")
@@ -92,6 +98,24 @@ void SatorinoPage::initLayout(GeneralPageView &layout)
                             getSettings()->satorinoAnimatedTitlePaint)
         ->setTooltip("Fill the main window title with the animated satorino "
                      "paint. Turning this off stops its animation timer.")
+        ->addTo(layout);
+    // satorino: 7TV paints instead of the default animation.
+    SettingWidget::checkbox("Use my 7TV paint for the title",
+                            getSettings()->satorinoTitleOwnPaint)
+        ->setTooltip("The title follows the 7TV paint you have equipped. "
+                     "Without one, it uses the custom paint below or the "
+                     "satorino paint.")
+        ->addKeywords({"7TV", "paint", "title"})
+        ->conditionallyEnabledBy(getSettings()->satorinoAnimatedTitlePaint)
+        ->addTo(layout);
+    SettingWidget::lineEdit("Custom title paint ID",
+                            getSettings()->satorinoTitlePaintId,
+                            "7TV paint ID or link")
+        ->setTooltip("Paste a 7TV paint ID to use it for the title. Leave it "
+                     "empty for the satorino paint, which also stays if the "
+                     "ID can't be found.")
+        ->addKeywords({"7TV", "paint", "title"})
+        ->conditionallyEnabledBy(getSettings()->satorinoAnimatedTitlePaint)
         ->addTo(layout);
     layout.addTitle("Emote popup");
     SettingWidget::checkbox("Split sub emotes by tier",

@@ -19,6 +19,11 @@ bool UrlPaint::animated() const
     return image_->animated();
 }
 
+bool UrlPaint::ready() const
+{
+    return this->image_->pixmapOrLoad().has_value();
+}
+
 QBrush UrlPaint::asBrush(const QColor userColor, const QRectF drawingRect) const
 {
     if (auto paintPixmap = this->image_->pixmapOrLoad())
