@@ -22,6 +22,7 @@
 
 #include <boost/functional/hash.hpp>
 #include <QBuffer>
+#include <QCoreApplication>
 #include <QFile>
 #include <QImageReader>
 #include <QNetworkAccessManager>
@@ -477,7 +478,8 @@ Image::~Image()
         return;
     }
 
-    if (isAppAboutToQuit())
+    // satorino: static caches (Kick emotes) can outlive the QApplication
+    if (isAppAboutToQuit() || QCoreApplication::instance() == nullptr)
     {
         if (this->frames_)
         {

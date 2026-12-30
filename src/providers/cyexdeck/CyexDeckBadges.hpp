@@ -32,6 +32,7 @@ public:
 
     /// Loads the badges, and follows the settings
     void initialize();
+    void refresh();
 
     /// The user's badges in display order. This can be called from any thread.
     std::vector<EmotePtr> getBadges(const QString &twitchId) const;
@@ -45,7 +46,6 @@ private:
         QByteArray etag;
     };
 
-    void refresh();
     void request(List &list);
     void rebuild();
 

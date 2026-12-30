@@ -1263,9 +1263,10 @@ it comes last.
 User IDs are only sent to api.cyex.tv for what is turned on. Lookups are
 collected, limited in size and slowed down after a 429 or 5xx response.
 Channels and the last 200 chatters follow the event stream for live
-changes. cyex.tv paints have no
-page to open and can't be hidden one by one, so the user card doesn't offer
-that for them.
+changes. cyex.tv paints have no page to open, but they can be hidden one by one
+in the user card like 7TV paints. Both are in `/seventv/hiddenPaints`, cyex.tv
+paints with `cyextv:` before the ID. The emote menu lists zero-width cyex.tv
+emotes first, like it does for 7TV.
 
 ## cyex deck badges
 

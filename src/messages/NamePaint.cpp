@@ -33,8 +33,13 @@ std::shared_ptr<Paint> getNamePaint(const QString &login, bool isKick)
         {
             return nullptr;
         }
-        return provider->paint(
+        auto paint = provider->paint(
             isKick ? cyextv::Platform::Kick : cyextv::Platform::Twitch, login);
+        if (paint && getApp()->getSeventvPaints()->isPaintHidden(paint->id))
+        {
+            return nullptr;
+        }
+        return paint;
     };
 
     return fromPreferredPlatform<std::shared_ptr<Paint>>(sevenTV, cyexTv);

@@ -19,7 +19,7 @@ namespace chatterino {
 HiddenSeventvPaintsDialog::HiddenSeventvPaintsDialog(QWidget *parent)
     : QDialog(parent)
 {
-    this->setWindowTitle(QStringLiteral("Hidden 7TV paints"));
+    this->setWindowTitle(QStringLiteral("Hidden paints"));
     this->setModal(true);
     this->setMinimumSize(420, 320);
 
@@ -29,7 +29,7 @@ HiddenSeventvPaintsDialog::HiddenSeventvPaintsDialog(QWidget *parent)
         QStringLiteral(
             "These paints won't be rendered in chat. To hide a paint, open "
             "the usercard of someone wearing it and click \"Hide\" next to "
-            "the paint (requires \"Show 7TV paint\" under Leafyrino → "
+            "the paint (requires \"Show paint\" under Leafyrino → "
             "Usercard)."),
         this);
     description->setWordWrap(true);

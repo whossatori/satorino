@@ -192,9 +192,10 @@ std::shared_ptr<Paint> parsePaint(const QJsonObject &json)
     {
         if (const auto url = parsePaintImage(json); !url.isEmpty())
         {
+            auto image = Image::fromUrl({url});
+            image->enableCosmeticRetries();
             return std::make_shared<CyexTvImagePaint>(
-                name, id, color, Image::fromUrl({url}), repeat,
-                std::move(shadows));
+                name, id, color, std::move(image), repeat, std::move(shadows));
         }
     }
 
@@ -230,6 +231,11 @@ EmotePtr parseBadge(const QJsonObject &json, bool animate)
     if (id.isEmpty() || images.getImage1()->isEmpty())
     {
         return nullptr;
+    }
+    for (const auto &image : {images.getImage1(), images.getImage2(),
+                              images.getImage3(), images.getImage4()})
+    {
+        image->enableCosmeticRetries();
     }
     return std::make_shared<const Emote>(Emote{
         .name = {u"cyextv:" + name},
@@ -360,6 +366,23 @@ std::unordered_map<QString, UserCosmetics> parseUserCosmetics(
         }
     }
     return users;
+}
+
+std::optional<UserCosmetics> parseChangedCosmetics(const QJsonObject &json)
+{
+    for (const auto key : {"badge_id"_L1, "paint_id"_L1, "font_id"_L1})
+    {
+        const auto id = json[key];
+        if (!id.isString() && !id.isNull())
+        {
+            return std::nullopt;
+        }
+    }
+    return UserCosmetics{
+        .badgeId = json["badge_id"_L1].toString(),
+        .paintId = json["paint_id"_L1].toString(),
+        .fontId = json["font_id"_L1].toString(),
+    };
 }
 
 QString parseAvatar(const QJsonObject &json, const QString &userId)

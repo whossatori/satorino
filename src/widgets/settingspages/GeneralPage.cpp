@@ -764,19 +764,22 @@ void GeneralPage::initLayout(GeneralPageView &layout)
 
     SettingWidget::checkbox("Show cyex.tv global emotes",
                             s.enableCyexTvGlobalEmotes)
+        ->addKeywords({"cyextv"})
         ->addTo(layout);
     SettingWidget::checkbox("Show cyex.tv channel emotes",
                             s.enableCyexTvChannelEmotes)
+        ->addKeywords({"cyextv"})
         ->addTo(layout);
     SettingWidget::checkbox("Show cyex.tv personal emotes",
                             s.enableCyexTvPersonalEmotes)
+        ->addKeywords({"cyextv"})
         ->setTooltip("Emotes that chatters can use in every channel that "
                      "allows them, including the ones they earned in events.")
         ->addTo(layout);
     SettingWidget::checkbox("Show cyex.tv emote modifiers",
                             s.enableCyexTvModifiers)
-        ->addKeywords({"wide", "tall", "flip", "small", "ghost", "over",
-                       "overlay", "spin", "shake", "rainbow"})
+        ->addKeywords({"cyextv", "wide", "tall", "flip", "small", "ghost",
+                       "over", "overlay", "spin", "shake", "rainbow"})
         ->setTooltip(
             "Chatters can change any emote by adding up to three codes, e.g. "
             "Name+w+f.\nw: wide, t: tall, sm: small, f: flip, fv: flip "
@@ -785,7 +788,8 @@ void GeneralPage::initLayout(GeneralPageView &layout)
         ->addTo(layout);
     SettingWidget::checkbox("Enable cyex.tv live updates",
                             s.enableCyexTvLiveUpdates)
-        ->setTooltip("When enabled, emotes and your own cosmetics get updated "
+        ->addKeywords({"cyextv"})
+        ->setTooltip("When enabled, emotes and cosmetics get updated "
                      "automatically (no reload required).")
         ->addTo(layout);
 
@@ -1304,6 +1308,7 @@ void GeneralPage::initLayout(GeneralPageView &layout)
     SettingWidget::checkbox("Animate cyex deck badges", s.animateCyexDeckBadges)
         ->addTo(layout);
     SettingWidget::checkbox("Animate cyex.tv badges", s.animateCyexTvBadges)
+        ->addKeywords({"cyextv"})
         ->addTo(layout);
 
     layout.addSubtitle("Overlay");
@@ -1488,7 +1493,7 @@ void GeneralPage::initLayout(GeneralPageView &layout)
         ->addTo(layout);
     SettingWidget::checkbox("Show cyex.tv animated avatars",
                             s.displayCyexTvAvatars)
-        ->addKeywords({"profile picture"})
+        ->addKeywords({"cyextv", "profile picture"})
         ->setTooltip("Shows the avatar that the user picked on cyex.tv in "
                      "their user card. This includes still avatars.")
         ->addTo(layout);
@@ -1561,7 +1566,7 @@ void GeneralPage::initLayout(GeneralPageView &layout)
         ->setDescription(
             "This aims to match the appearance of paints in the browser.")
         ->addTo(layout);
-    layout.addButton("Manage hidden 7TV paints...", [this] {
+    layout.addButton("Manage hidden paints...", [this] {
         auto *dialog = new HiddenSeventvPaintsDialog(this);
         dialog->setAttribute(Qt::WA_DeleteOnClose);
         dialog->show();
@@ -1578,15 +1583,17 @@ void GeneralPage::initLayout(GeneralPageView &layout)
     }
     SettingWidget::checkbox("Display cyex.tv name paints",
                             s.displayCyexTvPaints)
+        ->addKeywords({"cyextv"})
         ->setTooltip("The options for 7TV paint shadows apply here as well.")
         ->addTo(layout);
     SettingWidget::checkbox("Display cyex.tv name fonts",
                             s.displayCyexTvNameFonts)
+        ->addKeywords({"cyextv"})
         ->setTooltip("Shows names in the font that the user picked on cyex.tv")
         ->addTo(layout);
     SettingWidget::dropdown("Preferred platform", s.preferredPlatform)
-        ->addKeywords({"priority", "7tv", "cyex.tv", "name paints", "avatars",
-                       "profile picture"})
+        ->addKeywords({"priority", "7tv", "cyex.tv", "cyextv", "name paints",
+                       "avatars", "profile picture"})
         ->setTooltip("Which one to show if a user has a name paint or avatar "
                      "on both 7TV and cyex.tv. The order of emotes is under "
                      "satorino > Emote priority.")

@@ -11,7 +11,7 @@
 
 namespace chatterino {
 
-/// A 7TV paint the user chose not to render.
+/// A 7TV or cyex.tv paint the user chose not to render.
 struct SeventvHiddenPaint {
     QString id;
     /// Display name at the time the paint was hidden.

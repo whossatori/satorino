@@ -16,6 +16,7 @@
 #include "controllers/notifications/NotificationController.hpp"
 #include "player/PlayerChannel.hpp"
 #include "player/StreamPlayer.hpp"
+#include "providers/cyexdeck/CyexDeckBadges.hpp"  // satorino
 #include "providers/kick/KickAccount.hpp"
 #include "providers/kick/KickChannel.hpp"
 #include "providers/moddex/ModdexBadges.hpp"      // satorino
@@ -603,6 +604,10 @@ void Split::addShortcuts()
                      badges->refresh();
                  }
                  if (auto *badges = getApp()->getModdexBadges())
+                 {
+                     badges->refresh();
+                 }
+                 if (auto *badges = getApp()->getCyexDeckBadges())
                  {
                      badges->refresh();
                  }

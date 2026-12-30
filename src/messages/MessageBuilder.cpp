@@ -3499,10 +3499,16 @@ void MessageBuilder::appendCyexTvEmote(const EmotePtr &base,
     }
     this->modifiedCyexTvEmotes_++;
 
-    const bool canOverlay =
-        getSettings()->enableZeroWidthEmotes && !this->isEmpty() &&
-        (dynamic_cast<EmoteElement *>(&this->back()) != nullptr ||
-         dynamic_cast<LayeredEmoteElement *>(&this->back()) != nullptr);
+    bool canOverlay = false;
+    if (getSettings()->enableZeroWidthEmotes && !this->isEmpty())
+    {
+        // Gigantified emotes would lose their size as a layer
+        const auto *below = dynamic_cast<EmoteElement *>(&this->back());
+        canOverlay =
+            below ? !below->isGigantified()
+                  : dynamic_cast<LayeredEmoteElement *>(&this->back()) !=
+                        nullptr;
+    }
     if (modifiers.has(cyextv::Modifier::Over) && !canOverlay)
     {
         // There's nothing it could be on top of

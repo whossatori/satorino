@@ -15,6 +15,7 @@
 #include "providers/kick/KickAccount.hpp"
 #include "providers/kick/KickChannel.hpp"
 #include "providers/seventv/paints/Paint.hpp"
+#include "providers/twitch/SatorinoPinnedEmotes.hpp"
 #include "providers/twitch/TwitchAccount.hpp"
 #include "providers/twitch/TwitchChannel.hpp"
 #include "singletons/Settings.hpp"
@@ -44,6 +45,8 @@ namespace {
 constexpr auto REQUEST_SPACING = 100ms;
 constexpr auto CATALOG_LIFETIME = 30min;
 constexpr auto FIRST_RETRY = 30s;
+/// Emotes are often changed in a row, and the API's cache needs a moment
+constexpr auto CHANGE_DELAY = 3s;
 constexpr int NOT_FOUND = 404;
 constexpr size_t MAX_WATCHED_USERS = 200;
 /// The server allows 500. Channels are more important than watched users.
@@ -70,6 +73,14 @@ std::vector<LiveUpdateEmote> missingEmotes(const EmoteMap &a, const EmoteMap &b)
 bool isTemporary(std::optional<int> status)
 {
     return !status || *status >= 500 || *status == 408 || *status == 429;
+}
+
+/// How long the server wants us to wait, or 0 if it doesn't say
+std::chrono::seconds retryAfter(const NetworkResult &result)
+{
+    const auto status = result.status();
+    return status == 429 || status == 503 ? parseRetryAfter(result.retryAfter())
+                                          : 0s;
 }
 
 /// 30 s, 1 min, 2 min, ... up to 16 min
@@ -150,12 +161,18 @@ CyexTv::CyexTv(Endpoints endpoints)
           [this](auto users, auto done) {
               this->requestPersonalEmotes(std::move(users), std::move(done));
           },
-          this)
+          this,
+          [this] {
+              return this->followFirst();
+          })
     , cosmeticsQueue_(
           [this](auto users, auto done) {
               this->requestUserCosmetics(std::move(users), std::move(done));
           },
-          this)
+          this,
+          [this] {
+              return this->followFirst();
+          })
     , nameFonts_(
           [this] {
               this->scheduleRelayout();
@@ -187,7 +204,7 @@ CyexTv::CyexTv(Endpoints endpoints)
     });
 
     this->changedTimer_.setSingleShot(true);
-    this->changedTimer_.setInterval(1s);
+    this->changedTimer_.setInterval(CHANGE_DELAY);
     QObject::connect(&this->changedTimer_, &QTimer::timeout, this, [this] {
         for (const auto &[id, announce] :
              std::exchange(this->changedChannels_, {}))
@@ -244,6 +261,7 @@ void CyexTv::followSettings()
     };
 
     onChange(settings->enableCyexTvGlobalEmotes, [this] {
+        satorino::notifyEmoteSetChanged();
         this->reloadGlobalEmotes();
         this->updateTopics();
     });
@@ -432,12 +450,16 @@ CyexTv::UsableEmotes CyexTv::usableEmotes(const Channel *channel)
 {
     UsableEmotes emotes;
     const auto *cyexTv = getApp()->getCyexTv();
-    const auto id = channelId(channel);
-    if (!cyexTv || !id)
+    if (!cyexTv || !channel || !channel->isTwitchOrKickChannel())
     {
         return emotes;
     }
     emotes.global = cyexTv->globalEmotes();
+    const auto id = channelId(channel);
+    if (!id)
+    {
+        return emotes;
+    }
     emotes.channel = cyexTv->channelEmotes(*id);
     if (cyexTv->allowsPersonalEmotes(*id))
     {
@@ -506,6 +528,18 @@ void CyexTv::loadCachedChannel(const PlatformId &id)
 
 void CyexTv::reloadChannel(const PlatformId &id)
 {
+    satorino::ReloadTicket ticket;
+    if (getSettings()->enableCyexTvChannelEmotes)
+    {
+        std::unique_lock lock(this->mutex_);
+        const auto it = this->channels_.find(id);
+        if (it != this->channels_.end())
+        {
+            it->second.reloading = true;
+            ticket = std::exchange(it->second.reloadTicket,
+                                   satorino::ReloadScope::track("cyex.tv"));
+        }
+    }
     this->requestChannel(id, false);
 }
 
@@ -533,7 +567,7 @@ void CyexTv::reloadGlobalEmotes()
             }
             this->setGlobalEmotes(parseEmoteSet(json, u"Global"_s));
         },
-        [this, request](auto /*status*/) {
+        [this, request](const auto & /*failure*/) {
             if (request == this->globalRequest_)
             {
                 this->globalTimer_.start(retryDelay(this->globalFailures_++));
@@ -638,14 +672,48 @@ void CyexTv::loadAvatar(const PlatformId &user,
         done({});
         return;
     }
+    const auto wait = std::chrono::ceil<std::chrono::milliseconds>(
+        this->avatarsNotBefore_ - std::chrono::steady_clock::now());
+    if (wait <= 0ms)
+    {
+        this->requestAvatar(user, std::move(done), true);
+        return;
+    }
+    // Another avatar can be shown until then
+    done({});
+    QTimer::singleShot(wait, this, [this, user, done = std::move(done)] {
+        this->requestAvatar(user, done, false);
+    });
+}
+
+void CyexTv::requestAvatar(const PlatformId &user,
+                           std::function<void(const QString &url)> done,
+                           bool retry)
+{
+    if (!getSettings()->displayCyexTvAvatars)
+    {
+        return;
+    }
     this->get(
         u"/avatars/users?platform=" + platformName(user.platform) + u"&ids=" +
             QString::fromLatin1(QUrl::toPercentEncoding(user.id)),
         [id = user.id, done](const auto &json) {
             done(parseAvatar(json, id));
         },
-        [done](auto) {
+        [this, user, done, retry](const auto &failure) {
             done({});
+            if (failure.retryAfter == 0s)
+            {
+                return;
+            }
+            const auto wait = spreadOut(failure.retryAfter);
+            this->avatarsNotBefore_ = std::chrono::steady_clock::now() + wait;
+            if (retry)
+            {
+                QTimer::singleShot(wait, this, [this, user, done] {
+                    this->requestAvatar(user, done, false);
+                });
+            }
         });
 }
 
@@ -655,6 +723,7 @@ void CyexTv::setGlobalEmotes(EmoteSet set)
         std::unique_lock lock(this->mutex_);
         this->global_ = std::move(set);
     }
+    satorino::notifyEmoteSetChanged();
     this->updateTopics();
 }
 
@@ -663,6 +732,8 @@ void CyexTv::setChannel(const PlatformId &id, const ChannelInfo &info,
 {
     std::shared_ptr<Channel> channel;
     EmoteSet old;
+    bool reloaded = false;
+    satorino::ReloadTicket ticket;
     {
         std::unique_lock lock(this->mutex_);
         const auto it = this->channels_.find(id);
@@ -676,9 +747,26 @@ void CyexTv::setChannel(const PlatformId &id, const ChannelInfo &info,
         state.info = info;
         state.loaded = true;
         state.failures = 0;
+        reloaded = std::exchange(state.reloading, false);
+        ticket = std::exchange(state.reloadTicket, {});
         channel = state.channel.lock();
     }
+    if (id.platform == Platform::Twitch)
+    {
+        satorino::notifyEmoteSetChanged(id.id);
+    }
 
+    if (ticket)
+    {
+        ticket->succeed();
+    }
+    else if (reloaded && channel)
+    {
+        channel->addSystemMessage(
+            set.emotes->empty()
+                ? u"This channel has no cyex.tv channel emotes."_s
+                : u"cyex.tv channel emotes reloaded."_s);
+    }
     if (!announce || !channel)
     {
         return;
@@ -814,7 +902,7 @@ void CyexTv::get(const QString &path, OnSuccess onSuccess, OnError onError)
                 // E.g. the login page of a public Wi-Fi. This must not replace
                 // what is already loaded.
                 qCWarning(chatterinoCyextv) << "Invalid response:" << path;
-                onError(std::nullopt);
+                onError({});
                 return;
             }
             onSuccess(json);
@@ -825,7 +913,7 @@ void CyexTv::get(const QString &path, OnSuccess onSuccess, OnError onError)
                 qCWarning(chatterinoCyextv)
                     << "Request failed:" << path << result.formatError();
             }
-            onError(result.status());
+            onError({result.status(), retryAfter(result)});
         })
         .execute();
 }
@@ -868,8 +956,8 @@ void CyexTv::requestChannel(const PlatformId &id, bool announce)
         [this, id, request, announce](const auto &json) {
             this->requestChannelSet(id, request, json, announce);
         },
-        [this, id, request, announce](auto status) {
-            if (status == NOT_FOUND)
+        [this, id, request, announce](const auto &failure) {
+            if (failure.status == NOT_FOUND)
             {
                 // The channel doesn't use cyex.tv, so the defaults apply
                 this->requestChannelSet(id, request, {}, announce);
@@ -901,8 +989,9 @@ void CyexTv::requestChannelSet(const PlatformId &id, int request,
                 this->channelLoaded(id, channel, json, announce);
             }
         },
-        [this, id, request, channel, announce](auto status) {
-            if (status == NOT_FOUND && this->isLatestRequest(id, request))
+        [this, id, request, channel, announce](const auto &failure) {
+            if (failure.status == NOT_FOUND &&
+                this->isLatestRequest(id, request))
             {
                 this->channelLoaded(id, channel, {}, announce);
                 return;
@@ -934,9 +1023,17 @@ void CyexTv::retryChannel(const PlatformId &id, int request)
         return;
     }
     std::chrono::seconds delay{};
+    satorino::ReloadTicket ticket;
     {
         std::unique_lock lock(this->mutex_);
-        delay = retryDelay(this->channels_[id].failures++);
+        auto &state = this->channels_[id];
+        delay = retryDelay(state.failures++);
+        ticket = std::exchange(state.reloadTicket, {});
+        if (ticket)
+        {
+            // Dropping the ticket says that it failed
+            state.reloading = false;
+        }
     }
     QTimer::singleShot(delay, this, [this, id, request] {
         if (this->isLatestRequest(id, request))
@@ -972,7 +1069,7 @@ void CyexTv::requestCatalog()
                     parseCatalog(json, getSettings()->animateCyexTvBadges));
             }
         },
-        [this, request](auto /*status*/) {
+        [this, request](const auto & /*failure*/) {
             if (request == this->catalogRequest_)
             {
                 this->catalogTimer_.start(retryDelay(this->catalogFailures_++));
@@ -1001,7 +1098,7 @@ void CyexTv::requestPersonalEmotes(std::vector<LookupUser> users,
             const auto json = result.parseJson();
             if (json.isEmpty())
             {
-                done(true);
+                done(true, 0s);
                 return;
             }
             // It could have been turned off in the meantime
@@ -1009,12 +1106,12 @@ void CyexTv::requestPersonalEmotes(std::vector<LookupUser> users,
             {
                 this->setPersonalEmotes(users, parsePersonalEmotes(json));
             }
-            done(false);
+            done(false, 0s);
         })
         .onError([done](const auto &result) {
             qCWarning(chatterinoCyextv)
                 << "Personal emote lookup failed:" << result.formatError();
-            done(isTemporary(result.status()));
+            done(isTemporary(result.status()), retryAfter(result));
         })
         .execute();
 }
@@ -1022,6 +1119,7 @@ void CyexTv::requestPersonalEmotes(std::vector<LookupUser> users,
 void CyexTv::requestUserCosmetics(std::vector<LookupUser> users,
                                   LookupQueue::Done done)
 {
+    this->changedUsers_.clear();
     QStringList ids;
     for (const auto &user : users)
     {
@@ -1032,11 +1130,15 @@ void CyexTv::requestUserCosmetics(std::vector<LookupUser> users,
             platformName(users.front().key.platform) + u"&ids=" +
             ids.join(u','),
         [this, users, done](const auto &json) {
-            this->setUserCosmetics(users, parseUserCosmetics(json));
-            done(false);
+            auto asked = users;
+            std::erase_if(asked, [this](const auto &user) {
+                return this->changedUsers_.contains(user.key);
+            });
+            this->setUserCosmetics(asked, parseUserCosmetics(json));
+            done(false, 0s);
         },
-        [done](auto status) {
-            done(isTemporary(status));
+        [done](const auto &failure) {
+            done(isTemporary(failure.status), failure.retryAfter);
         });
 }
 
@@ -1137,15 +1239,32 @@ void CyexTv::channelChanged(const PlatformId &id)
 
 void CyexTv::handleEvent(const QString &type, const QJsonObject &data)
 {
+    // An event is only sent once, even if it's about several of our topics
     const auto topic = data["topic"_L1].toString();
+    const auto setId = data["set_id"_L1].toString();
+    if (!setId.isEmpty())
+    {
+        std::shared_lock lock(this->mutex_);
+        for (const auto &[id, state] : this->channels_)
+        {
+            if (state.set.id == setId)
+            {
+                this->channelChanged(id);
+            }
+        }
+        if (this->global_.id == setId)
+        {
+            this->globalTimer_.start(CHANGE_DELAY);
+        }
+    }
+
     if (const auto channel = parseTopic(topic, u"channel"))
     {
         this->channelChanged(*channel);
     }
     else if (topic == u"global" || topic.startsWith(u"set:"))
     {
-        // Several emotes are usually changed in a row
-        this->globalTimer_.start(1s);
+        this->globalTimer_.start(CHANGE_DELAY);
     }
     else if (type.startsWith(u"cosmetic."))
     {
@@ -1154,14 +1273,82 @@ void CyexTv::handleEvent(const QString &type, const QJsonObject &data)
     }
     else if (const auto id = parseTopic(topic, u"user"))
     {
-        auto users = ownUsers();
-        std::ranges::move(this->watchedUsers(), std::back_inserter(users));
+        const auto own = ownUsers();
+        if (std::ranges::find(own, *id, &LookupUser::key) != own.end())
+        {
+            // The Twitch and Kick accounts could belong together
+            this->refreshOwnUsers();
+            return;
+        }
+        const auto users = this->watchedUsers();
         const auto user = std::ranges::find(users, *id, &LookupUser::key);
-        if (user != users.end())
+        if (user == users.end())
+        {
+            return;
+        }
+        const auto cosmetics = type == u"user.cosmetics_updated"
+                                   ? parseChangedCosmetics(data)
+                                   : std::nullopt;
+        if (cosmetics)
+        {
+            this->changeCosmetics(*user, *cosmetics);
+        }
+        else
         {
             this->refreshUser(*user);
         }
     }
+}
+
+void CyexTv::changeCosmetics(const LookupUser &user,
+                             const UserCosmetics &cosmetics)
+{
+    if (!wantsCosmetics())
+    {
+        return;
+    }
+    this->changedUsers_[user.key] = true;
+    std::unordered_map<QString, UserCosmetics> changed;
+    if (cosmetics != UserCosmetics{})
+    {
+        changed.emplace(user.key.id, cosmetics);
+    }
+    this->setUserCosmetics(std::span(&user, 1), changed);
+    this->findInCatalog(cosmetics);
+}
+
+void CyexTv::findInCatalog(const UserCosmetics &cosmetics)
+{
+    if (this->catalogFailures_ > 0)
+    {
+        // It's loaded again anyway
+        return;
+    }
+    bool isMissing = false;
+    {
+        std::shared_lock lock(this->mutex_);
+        const auto check = [&](const auto &known, const QString &id) {
+            if (!id.isEmpty() && !known.contains(id) &&
+                !this->missingCosmetics_.contains(id))
+            {
+                this->missingCosmetics_.insert(id);
+                isMissing = true;
+            }
+        };
+        check(this->catalog_.badges, cosmetics.badgeId);
+        check(this->catalog_.paints, cosmetics.paintId);
+        check(this->catalog_.fonts, cosmetics.fontId);
+    }
+    if (isMissing)
+    {
+        this->catalogTimer_.start(CHANGE_DELAY);
+    }
+}
+
+std::chrono::milliseconds CyexTv::followFirst()
+{
+    this->updateTopics();
+    return this->events_.flush();
 }
 
 void CyexTv::updateTopics()

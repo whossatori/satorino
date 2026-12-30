@@ -125,7 +125,7 @@ public:
     int height() const;
     QSizeF size() const;
     bool animated() const;
-    // satorino: only 7TV badge artwork and URL paints opt in.
+    // satorino: only 7TV and cyex.tv badges and image paints opt in.
     static void rearmFailedCosmetics();
     void enableCosmeticRetries()
     {

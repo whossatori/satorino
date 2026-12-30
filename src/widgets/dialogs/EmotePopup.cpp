@@ -275,7 +275,8 @@ void addEmoteSubsections(
     }
 }
 
-void addSevenTVEmotes(Channel &channel, const EmoteMap &map,
+/// Zero-width emotes come first
+void addGroupedEmotes(Channel &channel, const EmoteMap &map,
                       const QString &title, const QString &searchWord = {},
                       const QStringList &tags = {})
 {
@@ -1123,7 +1124,7 @@ void EmotePopup::reloadEmotes()
         }
         if (getSettings()->enableSevenTVChannelEmotes)
         {
-            addSevenTVEmotes(*channelChannel,
+            addGroupedEmotes(*channelChannel,
                              *this->twitchChannel_->seventvEmotes(), "7TV");
         }
 
@@ -1131,7 +1132,7 @@ void EmotePopup::reloadEmotes()
              getApp()->getSeventvPersonalEmotes()->getEmoteSetsForTwitchUser(
                  getApp()->getAccounts()->twitch.getCurrent()->getUserId()))
         {
-            addSevenTVEmotes(*subChannel, *map, "7TV (Personal)");
+            addGroupedEmotes(*subChannel, *map, "7TV (Personal)");
         }
     }
     if (this->kickChannel_)
@@ -1141,7 +1142,7 @@ void EmotePopup::reloadEmotes()
 
         if (Settings::instance().enableSevenTVChannelEmotes)
         {
-            addSevenTVEmotes(*channelChannel,
+            addGroupedEmotes(*channelChannel,
                              *this->kickChannel_->seventvEmotes(), "7TV");
         }
 
@@ -1150,7 +1151,7 @@ void EmotePopup::reloadEmotes()
                 getApp()->getAccounts()->kick.current()->userID());
         for (const auto &map : personalEmotes)
         {
-            addSevenTVEmotes(*subChannel, *map, "7TV (Personal)");
+            addGroupedEmotes(*subChannel, *map, "7TV (Personal)");
         }
     }
     // global
@@ -1166,21 +1167,14 @@ void EmotePopup::reloadEmotes()
     }
     if (getSettings()->enableSevenTVGlobalEmotes)
     {
-        addSevenTVEmotes(*globalChannel,
+        addGroupedEmotes(*globalChannel,
                          *getApp()->getSeventvEmotes()->globalEmotes(), "7TV");
     }
 
     const auto cyexTv = CyexTv::usableEmotes(this->channel_.get());
-    const auto addCyexTvEmotes = [](Channel &channel, const EmoteMap &emotes,
-                                    const QString &title) {
-        if (!emotes.empty())
-        {
-            addEmotes(channel, emotes, title);
-        }
-    };
-    addCyexTvEmotes(*channelChannel, *cyexTv.channel, "cyex.tv");
-    addCyexTvEmotes(*subChannel, *cyexTv.personal, "cyex.tv (Personal)");
-    addCyexTvEmotes(*globalChannel, *cyexTv.global, "cyex.tv");
+    addGroupedEmotes(*channelChannel, *cyexTv.channel, "cyex.tv");
+    addGroupedEmotes(*subChannel, *cyexTv.personal, "cyex.tv (Personal)");
+    addGroupedEmotes(*globalChannel, *cyexTv.global, "cyex.tv");
 
     this->favouriteEmotes_.clear();
     const auto &emoteNames = getSettings()->favouriteEmotes;
@@ -1285,13 +1279,13 @@ void EmotePopup::filterTwitchEmotes(std::shared_ptr<Channel> searchChannel,
     {
         addEmotes(*searchChannel, ffzGlobalEmotes, "FrankerFaceZ (Global)");
     }
-    addSevenTVEmotes(*searchChannel,
+    addGroupedEmotes(*searchChannel,
                      *getApp()->getSeventvEmotes()->globalEmotes(),
                      "7TV (Global)", searchWord, tags);
 
     if (this->kickChannel_)
     {
-        addSevenTVEmotes(*searchChannel, *this->kickChannel_->seventvEmotes(),
+        addGroupedEmotes(*searchChannel, *this->kickChannel_->seventvEmotes(),
                          "7TV (Channel)", searchWord, tags);
 
         const auto personalEmotes =
@@ -1299,23 +1293,18 @@ void EmotePopup::filterTwitchEmotes(std::shared_ptr<Channel> searchChannel,
                 getApp()->getAccounts()->kick.current()->userID());
         for (const auto &map : personalEmotes)
         {
-            addSevenTVEmotes(*searchChannel, *map, "SevenTV (Personal)",
+            addGroupedEmotes(*searchChannel, *map, "SevenTV (Personal)",
                              searchWord, tags);
         }
     }
 
-    const auto addCyexTvEmotes = [&](const EmoteMap &emotes,
-                                     const QString &title) {
-        const auto filtered = filterEmoteMap(searchWord, tags, emotes);
-        if (!filtered.empty())
-        {
-            addEmotes(*searchChannel, filtered, title);
-        }
-    };
     const auto cyexTv = CyexTv::usableEmotes(this->channel_.get());
-    addCyexTvEmotes(*cyexTv.global, "cyex.tv (Global)");
-    addCyexTvEmotes(*cyexTv.channel, "cyex.tv (Channel)");
-    addCyexTvEmotes(*cyexTv.personal, "cyex.tv (Personal)");
+    addGroupedEmotes(*searchChannel, *cyexTv.global, "cyex.tv (Global)",
+                     searchWord, tags);
+    addGroupedEmotes(*searchChannel, *cyexTv.channel, "cyex.tv (Channel)",
+                     searchWord, tags);
+    addGroupedEmotes(*searchChannel, *cyexTv.personal, "cyex.tv (Personal)",
+                     searchWord, tags);
 
     if (this->twitchChannel_ == nullptr)
     {
@@ -1335,14 +1324,14 @@ void EmotePopup::filterTwitchEmotes(std::shared_ptr<Channel> searchChannel,
     {
         addEmotes(*searchChannel, ffzChannelEmotes, "FrankerFaceZ (Channel)");
     }
-    addSevenTVEmotes(*searchChannel, *this->twitchChannel_->seventvEmotes(),
+    addGroupedEmotes(*searchChannel, *this->twitchChannel_->seventvEmotes(),
                      "7TV (Channel)", searchWord, tags);
 
     for (const auto &map :
          getApp()->getSeventvPersonalEmotes()->getEmoteSetsForTwitchUser(
              getApp()->getAccounts()->twitch.getCurrent()->getUserId()))
     {
-        addSevenTVEmotes(*searchChannel, *map, "SevenTV (Personal)", searchWord,
+        addGroupedEmotes(*searchChannel, *map, "SevenTV (Personal)", searchWord,
                          tags);
     }
 }

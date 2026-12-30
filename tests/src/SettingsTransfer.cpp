@@ -156,6 +156,8 @@ TEST(SettingsTransfer, Categories)
     const std::pair<const char *, const char *> cases[] = {
         {"/appearance/theme/name", "appearance"},
         {"/emotes/scale", "appearance"},
+        {"/misc/displayCyexTvPaints", "appearance"},
+        {"/misc/preferredPlatform", "appearance"},
         {"/appearance/tabStyle", "layout"},
         {"/appearance/tabs/colorHighlightsByMessage", "layout"},
         {"/highlighting/highlights2", "highlights"},

@@ -3895,7 +3895,10 @@ void UserInfoPopup::loadAvatar(const QString &userID, const QString &pictureURL,
         QPixmap avatar{};
 
         avatar.loadFromData(cacheFile.readAll());
-        this->ui_.avatarButton->setPixmap(avatar);
+        if (this->isTwitchAvatarShown_)
+        {
+            this->ui_.avatarButton->setPixmap(avatar);
+        }
         this->avatarPixmap_ = std::move(avatar);
     }
     else
@@ -5725,13 +5728,12 @@ void UserInfoPopup::refreshSeventvPaint()
         return;
     }
 
-    // cyex.tv paints have no page to open and can't be hidden one by one
+    // cyex.tv paints have no page to open
     const bool isCyexTv = isCyexTvPaint(*paint);
     this->ui_.seventvPaintPrefix->setText(
         (isCyexTv ? TEXT_CYEXTV_PAINT : TEXT_SEVENTV_PAINT).toString());
     this->ui_.seventvPaintNameButton->setAttribute(
         Qt::WA_TransparentForMouseEvents, isCyexTv);
-    this->ui_.seventvPaintHideButton->setVisible(!isCyexTv);
 
     const bool hidden = getApp()->getSeventvPaints()->isPaintHidden(paint->id);
     this->ui_.seventvPaintHideButton->setText(hidden ? "Unhide" : "Hide");

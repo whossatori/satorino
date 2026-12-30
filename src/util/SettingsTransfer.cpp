@@ -848,6 +848,9 @@ QString categoryForSettingPath(const QString &path)
                u"/misc/displayseventvpaintshadows",
                u"/misc/largeseventvpaintshadows",
                u"/misc/displayseventvanimatedprofile",
+               u"/misc/displaycyextvpaints", u"/misc/displaycyextvnamefonts",
+               u"/misc/displaycyextvavatars", u"/misc/preferredplatform",
+               u"/satorino/badges",
                u"/misc/emotestooltippreview", u"/twitch/gifs"}))
     {
         return CATEGORY_APPEARANCE;
