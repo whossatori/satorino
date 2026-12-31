@@ -186,7 +186,12 @@ public:
                                      .events = u"ws://127.0.0.1:9"_s,
                                      .cache = {},
                                  })
-        : mock::BaseApplication(u"{}"_s)
+        // These are off by default
+        : mock::BaseApplication(uR"({"misc": {
+              "displayCyexTvPaints": true,
+              "displayCyexTvNameFonts": true,
+              "displayCyexTvAvatars": true
+          }})"_s)
         , highlights(this->settings, &this->accounts)
         , cyexTv(endpoints)
         , windowManager(this->args, this->paths_, this->settings, this->theme,
@@ -776,6 +781,19 @@ TEST(CyexTvData, SupportedNames)
     {
         EXPECT_FALSE(supportsNameFont(name)) << name;
     }
+}
+
+TEST(CyexTvSettings, OnlyBadgesAndEmotesAreOnByDefault)
+{
+    const mock::BaseApplication app(u"{}"_s);
+    const auto &settings = *getSettings();
+    EXPECT_TRUE(settings.showBadgesCyexTv);
+    EXPECT_TRUE(settings.enableCyexTvGlobalEmotes);
+    EXPECT_TRUE(settings.enableCyexTvChannelEmotes);
+    EXPECT_TRUE(settings.enableCyexTvPersonalEmotes);
+    EXPECT_FALSE(settings.displayCyexTvPaints);
+    EXPECT_FALSE(settings.displayCyexTvNameFonts);
+    EXPECT_FALSE(settings.displayCyexTvAvatars);
 }
 
 TEST(CyexTvLookup, BatchesUsers)

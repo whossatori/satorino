@@ -1241,7 +1241,8 @@ Satorino shows emotes, emote modifiers, badges, name paints, name fonts and
 avatars from cyex.tv on Twitch and Kick. All of it lives in
 `src/providers/cyextv/`, with `CyexTv` as the entry point.
 
-Settings are on the General page and on by default:
+Settings are on the General page. Emotes, modifiers, live updates and badges
+are on by default. Name paints, name fonts and avatars are off by default:
 
 | Setting | Key |
 | --- | --- |

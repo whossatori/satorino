@@ -497,13 +497,15 @@ public:
         "/misc/displaySevenTVPaintShadows", true};
     BoolSetting largeSevenTVPaintShadows = {"/misc/largeSevenTVPaintShadows",
                                             true};
-    BoolSetting displayCyexTvPaints = {"/misc/displayCyexTvPaints", true};
+    // satorino: from cyex.tv, only badges and emotes are on by default
+    BoolSetting displayCyexTvPaints = {"/misc/displayCyexTvPaints", false};
     /// Whose paint or avatar is shown if both have one
     EnumStringSetting<PreferredPlatform> preferredPlatform = {
         "/misc/preferredPlatform",
         PreferredPlatform::SevenTV,
     };
-    BoolSetting displayCyexTvNameFonts = {"/misc/displayCyexTvNameFonts", true};
+    BoolSetting displayCyexTvNameFonts = {"/misc/displayCyexTvNameFonts",
+                                          false};
     BoolSetting boldUsernames = {"/appearance/messages/boldUsernames", true};
     BoolSetting colorUsernames = {"/appearance/messages/colorUsernames", true};
     BoolSetting findAllUsernames = {"/appearance/messages/findAllUsernames",
@@ -972,7 +974,7 @@ public:
     };
     BoolSetting displaySevenTVAnimatedProfile = {
         "/misc/displaySevenTVAnimatedProfile", true};
-    BoolSetting displayCyexTvAvatars = {"/misc/displayCyexTvAvatars", true};
+    BoolSetting displayCyexTvAvatars = {"/misc/displayCyexTvAvatars", false};
 
     EnumStringSetting<TwitchReadConnectionMode> twitchReadConnectionMode = {
         "/misc/x-7tv/twitchReadConnectionMode",
