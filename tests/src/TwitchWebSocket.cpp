@@ -79,8 +79,9 @@ TEST(TwitchWebSocket, SendsAndReceives)
     ASSERT_EQ(client.connected, 1);
     ASSERT_EQ(client.socket.state(), QAbstractSocket::ConnectedState);
 
-    // More than one chunk of `readAll`
-    const QByteArray big(50'000, 'a');
+    // More than one chunk of `readAll`. The server closes the connection if a
+    // message is larger than 32 KiB.
+    const QByteArray big(30'000, 'a');
     client.received.clear();
     ASSERT_EQ(client.socket.write(big), big.size());
     ASSERT_TRUE(waitUntil([&] {

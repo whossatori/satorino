@@ -248,35 +248,13 @@ void SatorinoPage::initLayout(GeneralPageView &layout)
         ->setTooltip("Choose how Twitch community gift batches appear in chat.")
         ->addKeywords({"Twitch", "gifted subs", "compress", "recipients"})
         ->addTo(layout);
-    SettingWidget::checkbox("Use the new Twitch chat connection (WebSocket)",
-                            getSettings()->satorinoChatWebSocket)
-        ->setTooltip("Twitch sometimes holds back messages for a few seconds "
-                     "on the old connection, and then sends them all at once. "
-                     "Turn this off to go back to the old one. Chat reconnects "
-                     "right away.")
-        ->addKeywords({"websocket", "irc", "connection", "lag", "delay",
-                       "pause", "freeze", "Twitch"})
-        ->addTo(layout);
-    SettingWidget::dropdown(
-        "Steady chat flow", getSettings()->satorinoChatSteadyFlow,
-        {{"Off", "0"},
-         {"Wait up to 1 second", "1000"},
-         {"Wait up to 2 seconds", "2000"},
-         {"Wait up to 3 seconds", "3000"},
-         {"Wait up to 5 seconds (steadiest)", "5000"}})
-        ->setTooltip("Some fast chats arrive in big bursts with silence in "
-                     "between. This spreads them out, so that chat keeps "
-                     "moving. Your own messages are always shown right away, "
-                     "and slower chats are barely delayed.")
-        ->addKeywords({"smooth", "burst", "stream", "continuous", "delay",
-                       "speed", "fast", "lag"})
-        ->addTo(layout);
-    SettingWidget::checkbox("Show my messages if Twitch loses them",
-                            getSettings()->satorinoChatShowSent)
-        ->setTooltip("In very fast chats, Twitch sometimes accepts a message "
-                     "but never shows it in chat. Your message then appears "
-                     "after a moment with a note that others may not see it.")
-        ->addKeywords({"own", "sent", "missing", "disappear", "fast", "send"})
+    SettingWidget::checkbox("Smooth chat", getSettings()->satorinoSmoothChat)
+        ->setTooltip("Chat sometimes arrives in bursts with pauses in "
+                     "between. This spreads the messages out, so that chat "
+                     "keeps moving. Messages appear up to 1 second later, and "
+                     "your own always right away.")
+        ->addKeywords({"steady", "flow", "burst", "stream", "continuous",
+                       "delay", "speed", "fast", "lag", "stutter"})
         ->addTo(layout);
     layout.addTitle("Streams in splits");
     SettingWidget::checkbox("Block ads on Twitch streams",

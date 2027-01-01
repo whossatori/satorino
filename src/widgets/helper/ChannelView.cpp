@@ -107,6 +107,8 @@ constexpr int SCROLLBAR_PADDING = 8;
 // satorino: new messages are added at most once per frame
 constexpr std::chrono::milliseconds FRAME_TIME{16};
 constexpr std::chrono::milliseconds MINIMIZED_CHECK_TIME{250};
+/// satorino: how long a message may wait with "Smooth chat"
+constexpr std::chrono::milliseconds SMOOTH_CHAT_DELAY{1000};
 
 /// satorino: tells all chats when to show new messages. They do it at the same
 /// time, so that the window is painted once per frame and not once per chat.
@@ -2689,13 +2691,12 @@ void ChannelView::pendingMessagesTick()
 
     // Nothing moves while paused or scrolled up, so there's nothing to smooth
     auto count = this->pendingMessages_.size();
-    const std::chrono::milliseconds maxDelay{
-        getSettings()->satorinoChatSteadyFlow.getValue().toInt()};
-    if (maxDelay.count() > 0 && this->showingLatestMessages_ && !this->paused())
+    if (getSettings()->satorinoSmoothChat && this->showingLatestMessages_ &&
+        !this->paused())
     {
         count = this->messagePacer_.take(
             SteadyClock::now(), count, this->pendingMessages_.front().arrived,
-            maxDelay);
+            SMOOTH_CHAT_DELAY);
     }
     this->showPendingMessages(count);
 

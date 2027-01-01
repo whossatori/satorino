@@ -48,7 +48,6 @@
 #include <QDateTime>
 #include <QMetaEnum>
 #include <QRandomGenerator>
-#include <QTcpSocket>
 #include <QTimer>
 
 #include <algorithm>
@@ -271,8 +270,7 @@ std::weak_ptr<WebSocketPool> chatSocketPool;
 bool useChatWebSocket()
 {
     const auto &env = Env::get();
-    return getSettings()->satorinoChatWebSocket &&
-           env.twitchServerHost == u"irc.chat.twitch.tv" &&
+    return env.twitchServerHost == u"irc.chat.twitch.tv" &&
            env.twitchServerPort == 443 && env.twitchServerSecure;
 }
 
@@ -540,13 +538,6 @@ void TwitchIrcServer::initialize()
             this->reloadAllSevenTVChannelEmotes();
         },
         this->signalHolder, false);
-    // satorino: reconnect with the other kind of connection
-    getSettings()->satorinoChatWebSocket.connect(
-        [this] {
-            this->connect();
-            this->reconnectAnonymousChannels();
-        },
-        this->signalHolder, false);
 }
 
 void TwitchIrcServer::aboutToQuit()
@@ -618,13 +609,11 @@ void TwitchIrcServer::initializeConnection(IrcConnection *connection,
     // https://dev.twitch.tv/docs/irc#connecting-to-the-twitch-irc-server
     // SSL disabled: irc://irc.chat.twitch.tv:6667 (or port 80)
     // SSL enabled: irc://irc.chat.twitch.tv:6697 (or port 443)
-    // satorino: through a WebSocket by default. It's always encrypted, but not
-    // a "secure" connection for Communi, which only means QSslSocket.
-    const bool hasWebSocket = qobject_cast<satorino::TwitchWebSocket *>(
-                                  connection->socket()) != nullptr;
+    // satorino: through a WebSocket. It's always encrypted, but not a "secure"
+    // connection for Communi, which only means QSslSocket.
     if (useChatWebSocket())
     {
-        if (!hasWebSocket)
+        if (!qobject_cast<satorino::TwitchWebSocket *>(connection->socket()))
         {
             connection->setSocket(
                 new satorino::TwitchWebSocket(chatSocketPool, connection));
@@ -634,10 +623,6 @@ void TwitchIrcServer::initializeConnection(IrcConnection *connection,
     }
     else
     {
-        if (hasWebSocket)
-        {
-            connection->setSocket(new QTcpSocket(connection));
-        }
         connection->setHost(Env::get().twitchServerHost);
         connection->setPort(Env::get().twitchServerPort);
         connection->setSecure(Env::get().twitchServerSecure);
@@ -1234,11 +1219,6 @@ void TwitchIrcServer::onReplySendRequested(
 void TwitchIrcServer::trackSentMessage(const QString &channelName,
                                        const QString &message)
 {
-    if (!getSettings()->satorinoChatShowSent)
-    {
-        return;
-    }
-
     this->sentMessages_.sent(channelName, message,
                              std::chrono::steady_clock::now());
     if (this->sentMessages_.isWaiting() && !this->sentMessagesTimer_.isActive())

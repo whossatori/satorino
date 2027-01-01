@@ -1754,8 +1754,7 @@ Opens `https://vanity.chat/user/<login>` instead of the old site.
 ## Twitch chat connection
 
 Chat uses `wss://irc-ws.chat.twitch.tv` instead of `irc.chat.twitch.tv:443`.
-Settings -> satorino -> Chat has a setting to go back, which reconnects right
-away. Twitch holds back messages on the old servers: on 2026-12-31 and
+Twitch holds back messages on the old servers: on 2026-12-31 and
 2027-01-01, 8 of 10 connections paused for 1 to 2.6 seconds within a minute,
 while pings on them were still answered, and none of 5 WebSocket connections
 did. Own messages are shown when they come back on the read connection, so they
@@ -1786,16 +1785,15 @@ website hides it by always showing what was typed.
   answer for 10 seconds, a system message says so.
 - Messages sent through Helix, `/spam` and the bot badge aren't tracked.
   Replies are shown without the message they reply to.
-- Setting: `/satorino/chat/showSent`, on by default.
 
 ## Speed of busy chats
 
-- Steady flow: Twitch delivers some fast chats in bursts (up to 93 messages in
-  0.2 seconds, then silence for up to 2.8 seconds). `MessagePacer` decides how
-  many of the waiting messages a `ChannelView` shows per frame, based on the
-  average speed of the last 10 seconds. Nothing waits longer than
-  `/satorino/chat/steadyFlow` (3 seconds by default, 0 turns it off) plus one
-  frame. Own messages and answers to commands show everything right away.
+- Smooth chat (`/satorino/chat/smooth`, on by default): Twitch delivers some
+  fast chats in bursts (up to 93 messages in 0.2 seconds, then silence for up to
+  2.8 seconds). `MessagePacer` decides how many of the waiting messages a
+  `ChannelView` shows per frame, based on the average speed of the last 10
+  seconds. Nothing waits longer than one second plus one frame. Own messages and
+  answers to commands show everything right away.
   Only the chat of a visible split waits. Popups and hidden tabs don't, and
   logs, sounds and the underlying channel get messages without a delay.
 - With it turned off, messages still wait for the next frame (16 ms), so
@@ -1814,12 +1812,8 @@ website hides it by always showing what was typed.
 - Words made of Latin letters are drawn at their baseline. Drawing them into a
   rectangle lays out a paragraph for each one. Both gave the same pixels in
   1,512 combinations of fonts, sizes, positions and scales with Qt 5.
-- `.github/workflows/speed.yml` builds with link time optimization when the
-  `speed` branch is pushed. Its summary compares the build with the latest
-  release using `.CI/satorino-speed-test.py`, and a second job runs the tests
-  of this section. `--live` opens real chats: `twitchmedia_qs_10` and
-  `tmiloadtesting3` to `tmiloadtesting5` belong to Twitch's load tests and get
-  about 130 messages per second together.
+- `satorino-windows-test.yml` builds the Windows packages with link time
+  optimization, which makes the app faster and the build slower.
 
 ## Controls of player splits
 

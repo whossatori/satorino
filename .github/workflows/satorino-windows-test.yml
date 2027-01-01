@@ -9,7 +9,7 @@
 #     cmake/AVIF.cmake contains the MAJOR_QT_VERSON typo (see
 #     docs/SATORINO.md)
 #   - CHATTERINO_UPDATER=OFF       : no satorino release feed exists
-#   - crashpad OFF, LTO OFF        : faster test builds
+#   - crashpad OFF                 : faster test builds
 #   - the zip carries a portable marker to disable the installed updater.
 #     Both Windows distributions use %APPDATA%\Chatterino2.
 #   - the conan runtime DLLs (libssl-3-x64.dll, libcrypto-3-x64.dll) are
@@ -142,8 +142,8 @@ jobs:
               -DCMAKE_TOOLCHAIN_FILE="conan_toolchain.cmake" `
               -DUSE_PRECOMPILED_HEADERS=ON `
               -DBUILD_WITH_CRASHPAD=OFF `
-              -DCHATTERINO_LTO=OFF `
-              -DCHATTERINO_FORCE_LTO=OFF `
+              -DCHATTERINO_LTO=ON `
+              -DCHATTERINO_FORCE_LTO=ON `
               -DFORCE_JSON_GENERATION=Off `
               -DSKIP_JSON_GENERATION=Off `
               -DCHATTERINO_NIGHTLY_BUILD=Off `

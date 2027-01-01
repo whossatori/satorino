@@ -1522,15 +1522,9 @@ public:
                                                 ""};
     QStringSetting satorinoPlayerProxy = {"/satorino/player/proxy", ""};
 
-    // satorino: Twitch chat through a WebSocket, see TwitchWebSocket.hpp
-    BoolSetting satorinoChatWebSocket = {"/satorino/chat/webSocket", true};
-    // satorino: for how many milliseconds messages may be held back to turn
-    // bursts into a steady flow, see MessagePacer.hpp
-    QStringSetting satorinoChatSteadyFlow = {"/satorino/chat/steadyFlow",
-                                             "3000"};
-    // satorino: show our own messages that Twitch didn't send back, see
-    // SentMessages.hpp
-    BoolSetting satorinoChatShowSent = {"/satorino/chat/showSent", true};
+    // satorino: hold messages back for up to a second to turn bursts into a
+    // steady flow, see MessagePacer.hpp
+    BoolSetting satorinoSmoothChat = {"/satorino/chat/smooth", true};
 
     // satorino: badges hidden for single users, see HiddenBadges.hpp
     BoolSetting satorinoHiddenBadgesEnabled = {
