@@ -752,6 +752,8 @@ set(SOURCE_FILES
         providers/twitch/TwitchUser.hpp
         providers/twitch/TwitchUsers.cpp
         providers/twitch/TwitchUsers.hpp
+        providers/twitch/TwitchWebSocket.cpp
+        providers/twitch/TwitchWebSocket.hpp
         providers/twitch/UserColor.cpp
         providers/twitch/UserColor.hpp
 

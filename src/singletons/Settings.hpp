@@ -1522,6 +1522,9 @@ public:
                                                 ""};
     QStringSetting satorinoPlayerProxy = {"/satorino/player/proxy", ""};
 
+    // satorino: Twitch chat through a WebSocket, see TwitchWebSocket.hpp
+    BoolSetting satorinoChatWebSocket = {"/satorino/chat/webSocket", true};
+
     // satorino: badges hidden for single users, see HiddenBadges.hpp
     BoolSetting satorinoHiddenBadgesEnabled = {
         "/satorino/hiddenBadges/enabled", true};

@@ -1751,6 +1751,27 @@ without a pin button are unchanged.
 
 Opens `https://vanity.chat/user/<login>` instead of the old site.
 
+## Twitch chat connection
+
+Chat uses `wss://irc-ws.chat.twitch.tv` instead of `irc.chat.twitch.tv:443`.
+Settings -> satorino -> Chat has a setting to go back, which reconnects right
+away. Twitch holds back messages on the old servers: on 2026-12-31 and
+2027-01-01, 8 of 10 connections paused for 1 to 2.6 seconds within a minute,
+while pings on them were still answered, and none of 5 WebSocket connections
+did. Own messages are shown when they come back on the read connection, so they
+were late as well.
+
+`TwitchWebSocket` is a `QAbstractSocket` on top of `WebSocketPool`, and
+`TwitchIrcServer::initializeConnection` puts it into the Communi connections.
+Login, joins, pings and reconnects are the same as before. It uses the WebSocket
+proxy of `CHATTERINO2_PROXY_URL`. If `CHATTERINO2_TWITCH_SERVER_*` points to
+another server, the regular connection is used. The pool belongs to
+`TwitchIrcServer`, because the connections themselves aren't deleted when the
+app quits.
+
+There is no automatic switch to the old connection if the WebSocket can't
+connect.
+
 ## Controls of player splits
 
 - "Low latency" in the menu of the cog wheel (and the context menu) starts one

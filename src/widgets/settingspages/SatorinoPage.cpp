@@ -248,6 +248,15 @@ void SatorinoPage::initLayout(GeneralPageView &layout)
         ->setTooltip("Choose how Twitch community gift batches appear in chat.")
         ->addKeywords({"Twitch", "gifted subs", "compress", "recipients"})
         ->addTo(layout);
+    SettingWidget::checkbox("Use the new Twitch chat connection (WebSocket)",
+                            getSettings()->satorinoChatWebSocket)
+        ->setTooltip("Twitch sometimes holds back messages for a few seconds "
+                     "on the old connection, and then sends them all at once. "
+                     "Turn this off to go back to the old one. Chat reconnects "
+                     "right away.")
+        ->addKeywords({"websocket", "irc", "connection", "lag", "delay",
+                       "pause", "freeze", "Twitch"})
+        ->addTo(layout);
     layout.addTitle("Streams in splits");
     SettingWidget::checkbox("Block ads on Twitch streams",
                             getSettings()->satorinoPlayerBlockAds)

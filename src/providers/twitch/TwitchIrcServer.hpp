@@ -7,6 +7,7 @@
 #include "common/Atomic.hpp"
 #include "common/Channel.hpp"
 #include "common/Common.hpp"
+#include "common/websockets/WebSocketPool.hpp"  // satorino
 #include "providers/irc/IrcConnection2.hpp"
 #include "providers/twitch/ChatBadgeCycler.hpp"
 #include "providers/twitch/ChatColorCycler.hpp"
@@ -226,6 +227,11 @@ private:
     QMap<QString, std::weak_ptr<Channel>> channels;
     QMap<QString, std::weak_ptr<Channel>> anonymousChannels;
     std::mutex channelMutex;
+
+    // satorino: the connections are deleted later than this, or never when the
+    // app quits, so they must not own it.
+    std::shared_ptr<WebSocketPool> chatSocketPool_ =
+        std::make_shared<WebSocketPool>(QStringLiteral("TwitchChat"));
 
     QObjectPtr<IrcConnection> writeConnection_ = nullptr;
     QObjectPtr<TwitchReadConnectionPool> readConnection_ = nullptr;

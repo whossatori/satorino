@@ -31,6 +31,7 @@
 #include "providers/twitch/TwitchChannel.hpp"
 #include "providers/twitch/TwitchCommon.hpp"
 #include "providers/twitch/TwitchHelpers.hpp"
+#include "providers/twitch/TwitchWebSocket.hpp"  // satorino
 #include "singletons/Settings.hpp"
 #include "singletons/WindowManager.hpp"
 #include "util/PostToThread.hpp"
@@ -44,6 +45,7 @@
 #include <QCoreApplication>
 #include <QMetaEnum>
 #include <QRandomGenerator>
+#include <QTcpSocket>
 #include <QTimer>
 
 #include <algorithm>
@@ -224,6 +226,18 @@ void sendHelixMessage(const std::shared_ptr<TwitchChannel> &channel,
         });
 }
 
+// satorino: owned by the TwitchIrcServer
+std::weak_ptr<WebSocketPool> chatSocketPool;
+
+/// satorino: custom servers from the environment only get regular connections.
+bool useChatWebSocket()
+{
+    const auto &env = Env::get();
+    return getSettings()->satorinoChatWebSocket &&
+           env.twitchServerHost == u"irc.chat.twitch.tv" &&
+           env.twitchServerPort == 443 && env.twitchServerSecure;
+}
+
 }  // namespace
 
 namespace chatterino {
@@ -243,6 +257,8 @@ TwitchIrcServer::TwitchIrcServer()
                         TwitchReadConnectionMode::AnonymousParallel),
           {})
 {
+    chatSocketPool = this->chatSocketPool_;  // satorino
+
     // Initialize the connections
     // XXX: don't create write connection if there is no separate write connection.
     this->writeConnection_.reset(new IrcConnection);
@@ -480,6 +496,13 @@ void TwitchIrcServer::initialize()
             this->reloadAllSevenTVChannelEmotes();
         },
         this->signalHolder, false);
+    // satorino: reconnect with the other kind of connection
+    getSettings()->satorinoChatWebSocket.connect(
+        [this] {
+            this->connect();
+            this->reconnectAnonymousChannels();
+        },
+        this->signalHolder, false);
 }
 
 void TwitchIrcServer::aboutToQuit()
@@ -551,9 +574,30 @@ void TwitchIrcServer::initializeConnection(IrcConnection *connection,
     // https://dev.twitch.tv/docs/irc#connecting-to-the-twitch-irc-server
     // SSL disabled: irc://irc.chat.twitch.tv:6667 (or port 80)
     // SSL enabled: irc://irc.chat.twitch.tv:6697 (or port 443)
-    connection->setHost(Env::get().twitchServerHost);
-    connection->setPort(Env::get().twitchServerPort);
-    connection->setSecure(Env::get().twitchServerSecure);
+    // satorino: through a WebSocket by default. It's always encrypted, but not
+    // a "secure" connection for Communi, which only means QSslSocket.
+    const bool hasWebSocket = qobject_cast<satorino::TwitchWebSocket *>(
+                                  connection->socket()) != nullptr;
+    if (useChatWebSocket())
+    {
+        if (!hasWebSocket)
+        {
+            connection->setSocket(
+                new satorino::TwitchWebSocket(chatSocketPool, connection));
+        }
+        connection->setHost(satorino::TwitchWebSocket::HOST);
+        connection->setPort(satorino::TwitchWebSocket::PORT);
+    }
+    else
+    {
+        if (hasWebSocket)
+        {
+            connection->setSocket(new QTcpSocket(connection));
+        }
+        connection->setHost(Env::get().twitchServerHost);
+        connection->setPort(Env::get().twitchServerPort);
+        connection->setSecure(Env::get().twitchServerSecure);
+    }
 
     connection->open();
 }
