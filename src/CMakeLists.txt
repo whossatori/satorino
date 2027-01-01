@@ -1330,6 +1330,8 @@ set(SOURCE_FILES
         providers/satorino/SatorinoBadges.hpp
         controllers/emotes/EmotePriority.cpp
         controllers/emotes/EmotePriority.hpp
+        providers/twitch/SentMessages.cpp
+        providers/twitch/SentMessages.hpp
         providers/twitch/TwitchJoinQueue.cpp
         providers/twitch/TwitchJoinQueue.hpp
         messages/SatorinoGiftSubs.cpp

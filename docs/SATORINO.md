@@ -1772,6 +1772,22 @@ app quits.
 There is no automatic switch to the old connection if the WebSocket can't
 connect.
 
+## Own messages in very fast chats
+
+In very fast chats, messages sent from Satorino or from Twitch's website are
+sometimes not delivered to anybody. Twitch documents no limit for this. Its
+website hides it by always showing what was typed.
+
+- `SentMessages` keeps every message sent through IRC until it comes back. If
+  Twitch accepts one (`USERSTATE`) and it isn't back after 1.5 seconds, it's
+  shown with the note "(others may not see this)". If it comes back within a
+  minute, it replaces that copy.
+- If Twitch refuses a message, its `NOTICE` is shown as before. If there's no
+  answer for 10 seconds, a system message says so.
+- Messages sent through Helix, `/spam` and the bot badge aren't tracked.
+  Replies are shown without the message they reply to.
+- Setting: `/satorino/chat/showSent`, on by default.
+
 ## Speed of busy chats
 
 - Steady flow: Twitch delivers some fast chats in bursts (up to 93 messages in

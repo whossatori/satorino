@@ -11,6 +11,7 @@
 #include "providers/irc/IrcConnection2.hpp"
 #include "providers/twitch/ChatBadgeCycler.hpp"
 #include "providers/twitch/ChatColorCycler.hpp"
+#include "providers/twitch/SentMessages.hpp"  // satorino
 #include "providers/twitch/TwitchReadConnectionPool.hpp"
 #include "util/CancellationToken.hpp"
 #include "util/RatelimitBucket.hpp"
@@ -18,6 +19,7 @@
 #include <IrcMessage>
 #include <pajlada/signals/signal.hpp>
 #include <pajlada/signals/signalholder.hpp>
+#include <QTimer>
 
 #include <chrono>
 #include <functional>
@@ -221,6 +223,11 @@ private:
 
     bool prepareToSend(const std::shared_ptr<TwitchChannel> &channel);
 
+    // satorino: show our own messages even if Twitch doesn't send them back
+    void trackSentMessage(const QString &channelName, const QString &message);
+    void checkSentMessages();
+    void showSentMessage(satorino::SentMessage message);
+
     void refreshModeratedChannels();
     void applyModeratedChannelInfo();
 
@@ -249,6 +256,9 @@ private:
     std::queue<std::chrono::steady_clock::time_point> lastMessageMod_;
     std::chrono::steady_clock::time_point lastErrorTimeSpeed_;
     std::chrono::steady_clock::time_point lastErrorTimeAmount_;
+
+    satorino::SentMessages sentMessages_;
+    QTimer sentMessagesTimer_;
 
     ChatColorCycler chatColorCycler_;
     ChatBadgeCycler chatBadgeCycler_;

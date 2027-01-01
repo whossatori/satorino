@@ -14,6 +14,7 @@
 #include "controllers/highlights/MentionTabs.hpp"  // satorino
 #include "messages/Message.hpp"
 #include "messages/MessageBuilder.hpp"
+#include "messages/MessageElement.hpp"
 #include "providers/bttv/BttvEmotes.hpp"
 #include "providers/bttv/BttvLiveUpdates.hpp"
 #include "providers/bttv/liveupdates/BttvLiveUpdateMessages.hpp"  // IWYU pragma: keep
@@ -37,18 +38,21 @@
 #include "util/PostToThread.hpp"
 #include "util/RatelimitBucket.hpp"
 #include "util/Twitch.hpp"
+#include "util/VectorMessageSink.hpp"
 
 #include <IrcCommand>
 #include <IrcMessage>
 #include <pajlada/signals/signal.hpp>
 #include <pajlada/signals/signalholder.hpp>
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QMetaEnum>
 #include <QRandomGenerator>
 #include <QTcpSocket>
 #include <QTimer>
 
 #include <algorithm>
+#include <array>
 #include <cassert>
 #include <functional>
 #include <mutex>
@@ -66,6 +70,40 @@ using namespace chatterino;
 constexpr int JOIN_RATELIMIT_BUDGET = 18;
 constexpr int BOT_JOIN_RATELIMIT_BUDGET = 2000;
 constexpr int JOIN_RATELIMIT_COOLDOWN = 12500;
+
+/// satorino: what the answer to a sent message says about its author
+constexpr std::array SENT_MESSAGE_TAGS{
+    "id",         "badge-info", "badges", "color",     "display-name",
+    "mod",        "subscriber", "turbo",  "user-type",
+};
+
+QString escapeIrcTag(QString value)
+{
+    return value.replace(u'\\', QStringLiteral("\\\\"))
+        .replace(u';', QStringLiteral("\\:"))
+        .replace(u' ', QStringLiteral("\\s"));
+}
+
+/// satorino: where the Twitch emotes are, in the format Twitch uses
+QString makeEmotesTag(const TwitchChannel &channel, const QString &text)
+{
+    QStringList emotes;
+    qsizetype start = 0;
+    for (const auto &word : text.split(u' '))
+    {
+        const auto length = word.toUcs4().size();
+        if (const auto emote = channel.twitchEmote(EmoteName{word});
+            length > 0 && emote && !(*emote)->id.string.isEmpty())
+        {
+            emotes.append(QStringLiteral("%1:%2-%3")
+                              .arg((*emote)->id.string)
+                              .arg(start)
+                              .arg(start + length - 1));
+        }
+        start += length + 1;
+    }
+    return emotes.join(u'/');
+}
 
 bool isWarningAcknowledgeNotice(const QString &text)
 {
@@ -268,6 +306,11 @@ TwitchIrcServer::TwitchIrcServer()
     QObject::connect(this->writeConnection_.get(),
                      &Communi::IrcConnection::messageReceived, this,
                      &TwitchIrcServer::writeConnectionMessageReceived);
+    // satorino
+    this->sentMessagesTimer_.setInterval(250ms);
+    QObject::connect(&this->sentMessagesTimer_, &QTimer::timeout, this,
+                     &TwitchIrcServer::checkSentMessages);
+
     this->signalHolder.managedConnect(
         this->writeConnection_->connectionLost, [this](bool timeout) {
             qCDebug(chatterinoIrc)
@@ -350,6 +393,7 @@ void TwitchIrcServer::initialize()
 {
     getApp()->getAccounts()->twitch.currentUserChanged.connect([this]() {
         postToThread([this] {
+            this->sentMessages_.clear();  // satorino
             if (getSettings()->twitchReadConnectionMode ==
                 TwitchReadConnectionMode::Authenticated)
             {
@@ -658,6 +702,32 @@ void TwitchIrcServer::privateMessageReceived(
         return;
     }
 
+    // satorino: one of our messages took a while, so replace its copy
+    if (message->nick().compare(
+            getApp()->getAccounts()->twitch.getCurrent()->getUserName(),
+            Qt::CaseInsensitive) == 0)
+    {
+        QString channelName;
+        if (trimChannelName(message->target(), channelName))
+        {
+            const auto copy = this->sentMessages_.received(
+                channelName, message->tag("id").toString(), message->content());
+            auto channel = std::dynamic_pointer_cast<TwitchChannel>(
+                this->getChannelOrEmpty(channelName));
+            if (copy && channel)
+            {
+                VectorMessageSink sink;
+                IrcMessageHandler::parsePrivMessageInto(message, sink,
+                                                        channel.get());
+                if (!sink.messages().empty())
+                {
+                    channel->replaceMessage(copy, sink.messages().back());
+                }
+                return;
+            }
+        }
+    }
+
     IrcMessageHandler::instance().handlePrivMessage(message, *this);
 }
 
@@ -716,10 +786,29 @@ void TwitchIrcServer::writeConnectionMessageReceived(
     if (command == "USERSTATE")
     {
         // Received USERSTATE upon sending PRIVMSG messages
+        // satorino
+        QString channelName;
+        if (trimChannelName(message->parameter(0), channelName))
+        {
+            QHash<QString, QString> tags;
+            for (const auto *name : SENT_MESSAGE_TAGS)
+            {
+                const auto key = QString::fromLatin1(name);
+                tags.insert(key, message->tag(key).toString());
+            }
+            this->sentMessages_.accepted(channelName, std::move(tags),
+                                         std::chrono::steady_clock::now());
+        }
         handler.handleUserStateMessage(message);
     }
     else if (command == "NOTICE")
     {
+        // satorino
+        QString channelName;
+        if (trimChannelName(message->parameter(0), channelName))
+        {
+            this->sentMessages_.refused(channelName);
+        }
         // List of expected NOTICE messages on write connection
         // https://git.kotmisia.pl/Mm2PL/docs/src/branch/master/irc_msg_ids.md#command-results
         handler.handleNoticeMessage(
@@ -1104,6 +1193,7 @@ void TwitchIrcServer::onMessageSendRequested(
     }
     else
     {
+        this->trackSentMessage(channel->getName(), message);
         this->sendMessage(channel->getName(), message);
     }
 
@@ -1130,6 +1220,7 @@ void TwitchIrcServer::onReplySendRequested(
     }
     else
     {
+        this->trackSentMessage(channel->getName(), message);
         this->sendRawMessage(makePrivmsg(
             channel->getName(), message,
             makeIrcTags(QStringList{QStringLiteral("reply-parent-msg-id=") +
@@ -1138,6 +1229,111 @@ void TwitchIrcServer::onReplySendRequested(
     sent = true;
     this->chatColorCycler_.onMessageSent(channel);
     this->chatBadgeCycler_.onMessageSent(channel);
+}
+
+void TwitchIrcServer::trackSentMessage(const QString &channelName,
+                                       const QString &message)
+{
+    if (!getSettings()->satorinoChatShowSent)
+    {
+        return;
+    }
+
+    this->sentMessages_.sent(channelName, message,
+                             std::chrono::steady_clock::now());
+    if (this->sentMessages_.isWaiting() && !this->sentMessagesTimer_.isActive())
+    {
+        this->sentMessagesTimer_.start();
+    }
+}
+
+void TwitchIrcServer::checkSentMessages()
+{
+    auto overdue =
+        this->sentMessages_.takeOverdue(std::chrono::steady_clock::now());
+    if (!this->sentMessages_.isWaiting())
+    {
+        this->sentMessagesTimer_.stop();
+    }
+
+    for (const auto &message : overdue.notAnswered)
+    {
+        const auto channel = this->getChannelOrEmpty(message.channel);
+        if (!channel->isEmpty())
+        {
+            channel->addSystemMessage("Twitch didn't answer, so this message "
+                                      "probably wasn't sent: " +
+                                      message.text);
+        }
+    }
+    for (auto &message : overdue.notSeen)
+    {
+        this->showSentMessage(std::move(message));
+    }
+}
+
+void TwitchIrcServer::showSentMessage(satorino::SentMessage message)
+{
+    const auto channel = std::dynamic_pointer_cast<TwitchChannel>(
+        this->getChannelOrEmpty(message.channel));
+    if (!channel)
+    {
+        return;
+    }
+
+    // Build what Twitch would have sent, so that it looks like other messages
+    const auto account = getApp()->getAccounts()->twitch.getCurrent();
+    QStringList tags;
+    for (const auto *name : SENT_MESSAGE_TAGS)
+    {
+        const auto key = QString::fromLatin1(name);
+        tags.append(key + u'=' + escapeIrcTag(message.tags.value(key)));
+    }
+    tags.append("user-id=" + account->getUserId());
+    tags.append("room-id=" + channel->roomId());
+    tags.append("tmi-sent-ts=" +
+                QString::number(QDateTime::currentMSecsSinceEpoch()));
+    tags.append("emotes=" + makeEmotesTag(*channel, message.text));
+
+    const auto &login = account->getUserName();
+    QString text = message.text;
+    if (message.isAction)
+    {
+        const QChar marker(1);
+        text = marker + QStringLiteral("ACTION ") + text + marker;
+    }
+    // All at once, because the text may contain a "%1"
+    const QString data =
+        QStringLiteral("@%1 :%2!%2@%2.tmi.twitch.tv PRIVMSG #%3 :%4")
+            .arg(tags.join(u';'), login, message.channel, text);
+    const std::unique_ptr<Communi::IrcMessage> ircMessage(
+        Communi::IrcMessage::fromData(data.toUtf8(),
+                                      this->writeConnection_.get()));
+    auto *privateMessage =
+        qobject_cast<Communi::IrcPrivateMessage *>(ircMessage.get());
+    if (!privateMessage)
+    {
+        return;
+    }
+
+    VectorMessageSink sink;
+    IrcMessageHandler::parsePrivMessageInto(privateMessage, sink,
+                                            channel.get());
+    if (sink.messages().empty())
+    {
+        return;
+    }
+
+    const auto copy = sink.messages().back()->clone();
+    copy->elements
+        .emplace_back(std::make_unique<TextElement>(
+            "(others may not see this)", MessageElementFlag::Text,
+            MessageColor::System))
+        ->setTooltip("Twitch accepted this message, but didn't send it to "
+                     "Satorino like other messages.\nThis happens in very "
+                     "fast chats.");
+    channel->addMessage(copy, MessageContext::Original);
+    this->sentMessages_.shown(std::move(message), copy);
 }
 
 const IndirectChannel &TwitchIrcServer::getWatchingChannel() const

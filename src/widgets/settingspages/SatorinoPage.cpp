@@ -271,6 +271,13 @@ void SatorinoPage::initLayout(GeneralPageView &layout)
         ->addKeywords({"smooth", "burst", "stream", "continuous", "delay",
                        "speed", "fast", "lag"})
         ->addTo(layout);
+    SettingWidget::checkbox("Show my messages if Twitch loses them",
+                            getSettings()->satorinoChatShowSent)
+        ->setTooltip("In very fast chats, Twitch sometimes accepts a message "
+                     "but never shows it in chat. Your message then appears "
+                     "after a moment with a note that others may not see it.")
+        ->addKeywords({"own", "sent", "missing", "disappear", "fast", "send"})
+        ->addTo(layout);
     layout.addTitle("Streams in splits");
     SettingWidget::checkbox("Block ads on Twitch streams",
                             getSettings()->satorinoPlayerBlockAds)

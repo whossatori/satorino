@@ -1528,6 +1528,9 @@ public:
     // bursts into a steady flow, see MessagePacer.hpp
     QStringSetting satorinoChatSteadyFlow = {"/satorino/chat/steadyFlow",
                                              "3000"};
+    // satorino: show our own messages that Twitch didn't send back, see
+    // SentMessages.hpp
+    BoolSetting satorinoChatShowSent = {"/satorino/chat/showSent", true};
 
     // satorino: badges hidden for single users, see HiddenBadges.hpp
     BoolSetting satorinoHiddenBadgesEnabled = {

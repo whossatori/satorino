@@ -121,6 +121,7 @@ set(test_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/src/SatorinoReload.cpp # satorino: manual reload results
     ${CMAKE_CURRENT_LIST_DIR}/src/SatorinoBadges.cpp # satorino: public supporter badge feed
     ${CMAKE_CURRENT_LIST_DIR}/src/SatorinoStartupUpdate.cpp # satorino: release selection
+    ${CMAKE_CURRENT_LIST_DIR}/src/SentMessages.cpp # satorino: own messages in fast chats
     ${CMAKE_CURRENT_LIST_DIR}/src/TwitchJoinQueue.cpp # satorino: bounded IRC join retries
     ${CMAKE_CURRENT_LIST_DIR}/src/ChatBadgeCycler.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/Helix.cpp
