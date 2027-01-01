@@ -42,6 +42,16 @@
 
 namespace {
 
+/// satorino: true if the text is drawn with a single font from left to right
+bool isPlainLatin(const QString &text)
+{
+    return std::ranges::all_of(text, [](QChar c) {
+        const auto code = c.unicode();
+        return (code >= 0x20 && code < 0x7F) ||
+               (code >= 0xC0 && code <= 0x24F);
+    });
+}
+
 QRectF snapRectToDevicePixels(const QRectF &rect, const QPainter &painter)
 {
     const auto dpr =
@@ -1757,6 +1767,13 @@ void TextLayoutElement::paint(QPainter &painter,
     {
         const auto baseline = this->getRect().bottom() - metrics.descent();
         painter.drawText(QPointF(this->getRect().x(), baseline), text);
+    }
+    else if (isPlainLatin(text))
+    {
+        // satorino: looks the same as below, but doesn't lay out a paragraph
+        // for every word
+        painter.drawText(
+            this->getRect().topLeft() + QPointF(0, metrics.ascent()), text);
     }
     else
     {

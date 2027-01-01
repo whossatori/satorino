@@ -197,6 +197,7 @@ jobs:
         run: |
           gh release download --repo "$GITHUB_REPOSITORY" \
             --pattern satorino-windows-x64-portable.zip --dir release
+          # The files are at the top level of this zip
           7z x release/satorino-windows-x64-portable.zip -orelease >/dev/null
           measure() {
             python .CI/satorino-speed-test.py "$1" --kept 1000 30000
@@ -204,11 +205,14 @@ jobs:
             python .CI/satorino-speed-test.py "$1" --kept 100000 \
               --messages 1000 --tabs 47
             echo
+            # Without steady flow, like the release
+            python .CI/satorino-speed-test.py "$1" --live
+            echo
           }
           {
             echo "## Latest release"
             echo
-            measure release/satorino/satorino.exe
+            measure release/satorino.exe
             echo "## This build"
             echo
             measure build/satorino/satorino.exe
@@ -320,7 +324,7 @@ jobs:
               -DCMAKE_TOOLCHAIN_FILE="conan_toolchain.cmake" `
               -DBUILD_TESTS=ON `
               -DBUILD_APP=OFF `
-              -DUSE_PRECOMPILED_HEADERS=ON `
+              -DUSE_PRECOMPILED_HEADERS=OFF `
               -DBUILD_WITH_CRASHPAD=OFF `
               -DCHATTERINO_LTO=OFF `
               -DCHATTERINO_FORCE_LTO=OFF `
@@ -331,7 +335,14 @@ jobs:
               -DCHATTERINO_UPDATER=OFF `
               -DCHATTERINO_SPELLCHECK=On `
               ..
-          ninja
+          # Show all errors, also to people who can't open the log
+          ninja -k 0 | Tee-Object -FilePath build.log
+          if ($LASTEXITCODE -ne 0) {
+            $errors = Select-String -Path build.log -Pattern '(fatal )?error( LNK\d+)?:' |
+              ForEach-Object { $_.Line.Trim() } | Select-Object -Unique -First 40
+            Write-Output "::error::$($errors -join '%0A')"
+            exit 1
+          }
 
       - name: Download Twitch PubSub Server Test
         shell: pwsh
@@ -347,4 +358,11 @@ jobs:
           ./server 127.0.0.1:9050 127.0.0.1:9052 &
           cd ../build
           ctest --output-on-failure --no-tests=error `
-              -R "LimitedQueue|Scrollbar|ChannelView|MessagePacer|TwitchWebSocket"
+              -R "LimitedQueue|Scrollbar|ChannelView|MessagePacer|TwitchWebSocket" |
+              Tee-Object -FilePath test.log
+          if ($LASTEXITCODE -ne 0) {
+            $errors = Select-String -Path test.log -Pattern 'Failure|Failed|Not Run|Expected|Actual|Which is' |
+              ForEach-Object { $_.Line.Trim() } | Select-Object -First 40
+            Write-Output "::error::$($errors -join '%0A')"
+            exit 1
+          }

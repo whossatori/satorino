@@ -11,6 +11,9 @@ time, and the app answers once its main thread is free, so a slow answer means
 that the window was frozen.
 
     python .CI/satorino-speed-test.py path/to/satorino.exe --kept 1000 30000
+
+With --live, it opens real Twitch chats next to each other instead (without an
+account). The default ones belong to Twitch's own load tests and never stop.
 """
 
 import argparse
@@ -28,6 +31,11 @@ from ctypes import wintypes
 from pathlib import Path
 
 CHANNEL = "satorino_speed_test"
+# 2027-01-01: 20 messages/s from 20 users, the others 38 messages/s each
+LIVE_CHANNELS = [
+    "twitchmedia_qs_10", "tmiloadtesting3", "tmiloadtesting4",
+    "tmiloadtesting5",
+]
 WORDS = "LUL that was so good xd no way chat look at this clip man W L".split()
 BURST = 90
 
@@ -72,7 +80,7 @@ def chat_message(i):
     )
 
 
-def write_profile(folder, kept, smooth, tabs):
+def write_profile(folder, kept, smooth, tabs, live=()):
     settings = Path(folder, "Chatterino2", "Settings")
     settings.mkdir(parents=True)
     (settings / "settings.json").write_text(json.dumps({
@@ -83,16 +91,25 @@ def write_profile(folder, kept, smooth, tabs):
         "satorino": {"chat": {"steadyFlow": str(smooth)}},
     }))
 
-    def tab(name):
-        return {"selected": name == CHANNEL, "splits2": {
+    def split(name):
+        return {
             "type": "split",
             "data": {"type": "twitch", "name": name},
             "flexh": 1, "flexv": 1, "filters": [],
-        }}
+        }
+
+    layout = [split(CHANNEL)]
+    layout += [split(f"{CHANNEL}_{i}") for i in range(1, tabs)]
+    if live:
+        layout = [{
+            "type": "horizontal", "flexh": 1, "flexv": 1,
+            "items": [split(name) for name in live],
+        }]
 
     (settings / "window-layout.json").write_text(json.dumps({"windows": [{
-        "type": "main", "x": 60, "y": 60, "width": 400, "height": 700,
-        "tabs": [tab(CHANNEL)] + [tab(f"{CHANNEL}_{i}") for i in range(1, tabs)],
+        "type": "main", "x": 60, "y": 60,
+        "width": 400 * max(1, len(live)), "height": 700,
+        "tabs": [{"selected": i == 0, "splits2": s} for i, s in enumerate(layout)],
     }]}))
 
 
@@ -121,7 +138,14 @@ async def measure(exe, kept, smooth, rounds, messages, tabs):
         await asyncio.sleep(1)
         fill_cpu = cpu_seconds(process) - cpu
 
+        # Pings cost time as well, so there's only one per burst here
         cpu = cpu_seconds(process)
+        for _ in range(rounds):
+            await send("".join(chat_message(sent + i) for i in range(BURST)))
+            sent += BURST
+            await asyncio.sleep(0.4)
+        burst_cpu = (cpu_seconds(process) - cpu) / (rounds * BURST) * 1e6
+
         bursts = []
         for _ in range(rounds):
             burst = "".join(chat_message(sent + i) for i in range(BURST))
@@ -139,7 +163,7 @@ async def measure(exe, kept, smooth, rounds, messages, tabs):
             "fill_cpu": fill_cpu / messages * 1e6,
             "median": bursts[len(bursts) // 2],
             "worst": bursts[-1],
-            "cpu": (cpu_seconds(process) - cpu) / (rounds * BURST) * 1e6,
+            "cpu": burst_cpu,
             "memory": private_mb(process),
         })
 
@@ -196,6 +220,61 @@ async def measure(exe, kept, smooth, rounds, messages, tabs):
             server.close()
 
 
+def window_of(process):
+    """Returns the handle of the biggest visible window"""
+    user32 = ctypes.windll.user32
+    found = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def visit(hwnd, _):
+        pid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(wintypes.HWND(hwnd), ctypes.byref(pid))
+        if pid.value == process.pid and user32.IsWindowVisible(wintypes.HWND(hwnd)):
+            rect = wintypes.RECT()
+            user32.GetWindowRect(wintypes.HWND(hwnd), ctypes.byref(rect))
+            area = (rect.right - rect.left) * (rect.bottom - rect.top)
+            found.append((area, hwnd))
+        return True
+
+    user32.EnumWindows(visit, 0)
+    return max(found, default=(0, None))[1]
+
+
+def measure_live(exe, channels, kept, smooth, seconds):
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as profile:
+        write_profile(profile, kept, smooth, 1, channels)
+        process = subprocess.Popen(
+            [exe, "--portable", "--satorino-skip-update"],
+            cwd=Path(exe).parent,
+            env=os.environ | {"APPDATA": profile},
+        )
+        try:
+            time.sleep(15)
+            window = window_of(process)
+            if window is None:
+                raise RuntimeError("The app has no window")
+            answers = []
+            cpu = cpu_seconds(process)
+            start = time.perf_counter()
+            while (now := time.perf_counter()) < start + seconds:
+                # WM_NULL, answered as soon as the main thread is free
+                ctypes.windll.user32.SendMessageTimeoutW(
+                    wintypes.HWND(window), 0, 0, 0, 0, 10000, None)
+                answers.append((time.perf_counter() - now) * 1000)
+                time.sleep(0.005)
+            used = (cpu_seconds(process) - cpu) / (time.perf_counter() - start)
+            answers.sort()
+            return {
+                "cpu": used * 100,
+                "p99": answers[int(len(answers) * 0.99)],
+                "worst": answers[-1],
+                "memory": private_mb(process),
+            }
+        finally:
+            process.kill()
+            process.wait()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("exe", type=lambda p: str(Path(p).resolve()))
@@ -207,7 +286,22 @@ def main():
                         help="steady flow setting in milliseconds")
     parser.add_argument("--tabs", type=int, default=1,
                         help="how many tabs are open, all but one are empty")
+    parser.add_argument("--live", nargs="*", metavar="CHANNEL",
+                        help="open these Twitch chats, or the default ones")
+    parser.add_argument("--seconds", type=int, default=30,
+                        help="how long to measure with --live")
     args = parser.parse_args()
+
+    if args.live is not None:
+        channels = args.live or LIVE_CHANNELS
+        r = measure_live(args.exe, channels, args.kept[0], args.steady,
+                         args.seconds)
+        print("| Live chats | CPU (of one core) "
+              "| Wait for the window (99% / worst) | Memory |")
+        print("|---|---|---|---|")
+        print(f"| {len(channels)} | {r['cpu']:.1f}% "
+              f"| {r['p99']:.0f} / {r['worst']:.0f} ms | {r['memory']:.0f} MB |")
+        return
 
     lines = [
         "| Tabs, messages kept | Filling (messages/s) "

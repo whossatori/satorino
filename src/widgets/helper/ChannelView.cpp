@@ -68,6 +68,7 @@
 #include <magic_enum/magic_enum_flags.hpp>
 #include <QClipboard>
 #include <QColor>
+#include <QCoreApplication>
 #include <QDate>
 #include <QDebug>
 #include <QDesktopServices>
@@ -106,6 +107,62 @@ constexpr int SCROLLBAR_PADDING = 8;
 // satorino: new messages are added at most once per frame
 constexpr std::chrono::milliseconds FRAME_TIME{16};
 constexpr std::chrono::milliseconds MINIMIZED_CHECK_TIME{250};
+
+/// satorino: tells all chats when to show new messages. They do it at the same
+/// time, so that the window is painted once per frame and not once per chat.
+class MessageTicker final : public QTimer
+{
+public:
+    static MessageTicker &instance()
+    {
+        static QPointer<MessageTicker> ticker;
+        if (!ticker)
+        {
+            ticker = new MessageTicker(QCoreApplication::instance());
+        }
+        return *ticker;
+    }
+
+    /// Ticks when the next frame is due
+    void requestFrame()
+    {
+        if (this->ticksWithin(FRAME_TIME))
+        {
+            return;
+        }
+        const auto wait = std::chrono::ceil<std::chrono::milliseconds>(
+            this->lastTick_ + FRAME_TIME - SteadyClock::now());
+        this->start(std::max(wait, std::chrono::milliseconds{0}));
+    }
+
+    /// Ticks after the delay or earlier
+    void requestWithin(std::chrono::milliseconds delay)
+    {
+        if (!this->ticksWithin(delay))
+        {
+            this->start(delay);
+        }
+    }
+
+private:
+    explicit MessageTicker(QObject *parent)
+        : QTimer(parent)
+    {
+        this->setSingleShot(true);
+        this->setTimerType(Qt::PreciseTimer);
+        QObject::connect(this, &QTimer::timeout, this, [this] {
+            this->lastTick_ = SteadyClock::now();
+        });
+    }
+
+    bool ticksWithin(std::chrono::milliseconds delay) const
+    {
+        return this->isActive() && this->remainingTimeAsDuration() <= delay;
+    }
+
+    SteadyClock::time_point lastTick_;
+};
+
 constexpr int MAX_AUTO_TRANSLATIONS_IN_FLIGHT_PER_CHANNEL = 5;
 
 QString messageTextForTranslation(const MessagePtr &message)
@@ -1190,9 +1247,7 @@ ChannelView::ChannelView(InternalCtor /*tag*/, QWidget *parent, Split *split,
     this->clickTimer_.setInterval(500);
 
     // satorino
-    this->pendingMessagesTimer_.setSingleShot(true);
-    this->pendingMessagesTimer_.setTimerType(Qt::PreciseTimer);
-    QObject::connect(&this->pendingMessagesTimer_, &QTimer::timeout, this,
+    QObject::connect(&MessageTicker::instance(), &QTimer::timeout, this,
                      [this] {
                          this->pendingMessagesTick();
                      });
@@ -1223,6 +1278,7 @@ ChannelView::ChannelView(InternalCtor /*tag*/, QWidget *parent, Split *split,
 
     this->messageColors_.applyTheme(getTheme(), this->isOverlay_,
                                     getSettings()->overlayBackgroundOpacity);
+    this->updateOpaque();
     this->messagePreferences_.connectSettings(getSettings(),
                                               this->signalHolder_);
 
@@ -1571,7 +1627,16 @@ void ChannelView::themeChangedEvent()
     this->setupHighlightAnimationColors();
     this->messageColors_.applyTheme(getTheme(), this->isOverlay_,
                                     getSettings()->overlayBackgroundOpacity);
+    this->updateOpaque();
     this->invalidateBuffers();
+}
+
+void ChannelView::updateOpaque()
+{
+    this->setAttribute(
+        Qt::WA_OpaquePaintEvent,
+        !this->transparentBackground_ && !this->isOverlay_ &&
+            this->messageColors_.channelBackground.alpha() == 255);
 }
 
 void ChannelView::updateColorTheme()
@@ -1595,6 +1660,7 @@ void ChannelView::setTransparentBackground(bool transparent)
         this->messageColors_.channelBackground = Qt::transparent;
         this->messageColors_.hasTransparency = true;
     }
+    this->updateOpaque();
     this->update();
 }
 
@@ -2592,12 +2658,13 @@ void ChannelView::messageAppended(MessagePtr &message,
     {
         this->showAllPendingMessages();
     }
-    else if (!this->pendingMessagesTimer_.isActive())
+    else if (this->window()->isMinimized())
     {
-        const auto next = this->lastPendingMessagesTick_ + FRAME_TIME;
-        this->pendingMessagesTimer_.start(std::max(
-            std::chrono::ceil<std::chrono::milliseconds>(next - now),
-            std::chrono::milliseconds{0}));
+        MessageTicker::instance().requestWithin(MINIMIZED_CHECK_TIME);
+    }
+    else
+    {
+        MessageTicker::instance().requestFrame();
     }
 }
 
@@ -2616,12 +2683,9 @@ void ChannelView::pendingMessagesTick()
         {
             this->pendingMessages_.pop_front();
         }
-        this->pendingMessagesTimer_.start(MINIMIZED_CHECK_TIME);
+        MessageTicker::instance().requestWithin(MINIMIZED_CHECK_TIME);
         return;
     }
-
-    const auto now = SteadyClock::now();
-    this->lastPendingMessagesTick_ = now;
 
     // Nothing moves while paused or scrolled up, so there's nothing to smooth
     auto count = this->pendingMessages_.size();
@@ -2630,7 +2694,8 @@ void ChannelView::pendingMessagesTick()
     if (maxDelay.count() > 0 && this->showingLatestMessages_ && !this->paused())
     {
         count = this->messagePacer_.take(
-            now, count, this->pendingMessages_.front().arrived, maxDelay);
+            SteadyClock::now(), count, this->pendingMessages_.front().arrived,
+            maxDelay);
     }
     this->showPendingMessages(count);
 
@@ -2640,7 +2705,7 @@ void ChannelView::pendingMessagesTick()
     }
     else
     {
-        this->pendingMessagesTimer_.start(FRAME_TIME);
+        MessageTicker::instance().requestFrame();
     }
 }
 

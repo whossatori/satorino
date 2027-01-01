@@ -393,6 +393,9 @@ private:
     bool canDelayMessages() const;
     /// satorino: true for the user's own messages and answers to commands
     bool shouldShowNow(const Message &message) const;
+    /// satorino: if the background hides everything behind this view, the
+    /// widgets behind it don't have to be painted
+    void updateOpaque();
     void showPendingMessages(size_t count);
     void showAllPendingMessages();
     void pendingMessagesTick();
@@ -635,8 +638,6 @@ private:
     };
     std::deque<PendingMessage> pendingMessages_;
     satorino::MessagePacer messagePacer_;
-    QTimer pendingMessagesTimer_;
-    SteadyClock::time_point lastPendingMessagesTick_;
 
     pajlada::Signals::SignalHolder signalHolder_;
 

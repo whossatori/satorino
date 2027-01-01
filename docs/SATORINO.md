@@ -1792,10 +1792,18 @@ connect.
   reserving all of it. 47 empty tabs reserved 604 MB with a scrollback limit of
   100,000, and 133 MB with 1,000.
 - While the window is minimized, new messages aren't laid out.
+- All chats add their new messages in the same frame (`MessageTicker`), so the
+  window is painted once per frame instead of once per chat. A chat with an
+  opaque background is marked as such, so the widgets behind it aren't painted.
+- Words made of Latin letters are drawn at their baseline. Drawing them into a
+  rectangle lays out a paragraph for each one. Both gave the same pixels in
+  1,512 combinations of fonts, sizes, positions and scales with Qt 5.
 - `.github/workflows/speed.yml` builds with link time optimization when the
   `speed` branch is pushed. Its summary compares the build with the latest
   release using `.CI/satorino-speed-test.py`, and a second job runs the tests
-  of this section.
+  of this section. `--live` opens real chats: `twitchmedia_qs_10` and
+  `tmiloadtesting3` to `tmiloadtesting5` belong to Twitch's load tests and get
+  about 130 messages per second together.
 
 ## Controls of player splits
 
