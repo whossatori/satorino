@@ -12,8 +12,10 @@
 #include "messages/Selection.hpp"
 #include "util/ThreadGuard.hpp"
 #include "widgets/BaseWidget.hpp"
+#include "widgets/helper/MessagePacer.hpp"  // satorino
 #include "widgets/TooltipWidget.hpp"
 
+#include <boost/circular_buffer.hpp>
 #include <pajlada/signals/signal.hpp>
 #include <QColor>
 #include <QGestureEvent>
@@ -28,7 +30,9 @@
 #include <QWheelEvent>
 #include <QWidget>
 
+#include <chrono>
 #include <cstdint>
+#include <deque>
 #include <memory>
 #include <unordered_map>
 #include <unordered_set>
@@ -80,6 +84,9 @@ enum class FromTwitchLinkOpenChannelIn {
 };
 
 using SteadyClock = std::chrono::steady_clock;
+
+/// satorino: messages can be added to it without copying the others
+using MessageLayoutSnapshot = boost::circular_buffer<MessageLayoutPtr>;
 
 class ChannelView final : public BaseWidget
 {
@@ -177,7 +184,7 @@ public:
 
     void performLayout(bool causedByScrollbar = false,
                        bool disableAnimation = false);
-    void layoutVisibleMessages(const std::vector<MessageLayoutPtr> &messages);
+    void layoutVisibleMessages(const MessageLayoutSnapshot &messages);
 
     void setOverrideEmoteScale(std::optional<float> value);
     std::optional<float> getOverrideEmoteScale() const;
@@ -250,7 +257,7 @@ public:
     /// #underlyingChannel().
     ChannelPtr effectiveSourceChannel() const;
 
-    const std::vector<MessageLayoutPtr> &getMessagesSnapshot();
+    const MessageLayoutSnapshot &getMessagesSnapshot();
 
     void queueLayout(bool disableAnimation = false);
     void invalidateBuffers();
@@ -374,13 +381,28 @@ private:
 
     void messageAppended(MessagePtr &message,
                          std::optional<MessageFlags> overridingFlags);
+    /// satorino: shows the message. The caller has to queue a layout.
+    void showMessage(const MessagePtr &message,
+                     const std::optional<MessageFlags> &overridingFlags);
+    /// satorino: adds the layout to the messages and the snapshot
+    ///
+    /// Returns true if the oldest message was removed
+    bool pushMessageLayout(const MessageLayoutPtr &layout);
+    /// satorino: new messages in the chat of a visible split wait for the next
+    /// frame, or longer to turn bursts into a steady flow
+    bool canDelayMessages() const;
+    /// satorino: true for the user's own messages and answers to commands
+    bool shouldShowNow(const Message &message) const;
+    void showPendingMessages(size_t count);
+    void showAllPendingMessages();
+    void pendingMessagesTick();
     void messageAddedAtStart(std::vector<MessagePtr> &messages);
     void messageRemoveFromStart(MessagePtr &message);
     void messageReplaced(size_t hint, const MessagePtr &prev,
                          const MessagePtr &replacement);
     void messagesUpdated();
 
-    void updateScrollbar(const std::vector<MessageLayoutPtr> &messages,
+    void updateScrollbar(const MessageLayoutSnapshot &messages,
                          bool causedByScrollbar, bool disableAnimation);
     void updateScrollWidgetGeometries();
 
@@ -394,7 +416,7 @@ private:
     /// Return the scroll position which places the bottom of the target at the
     /// bottom of the visible message area.
     qreal scrollPositionForReplyTarget(
-        const std::vector<MessageLayoutPtr> &messages, size_t targetIndex,
+        const MessageLayoutSnapshot &messages, size_t targetIndex,
         int visibleHeight);
 
     /// Set the target used by reply hotkey navigation.
@@ -415,7 +437,7 @@ private:
     void updateReplyNavigationScrollState();
 
     void updateScrollbarLastMessageMarker(
-        const std::vector<MessageLayoutPtr> &messages);
+        const MessageLayoutSnapshot &messages);
 
     void setSelection(const SelectionItem &start, const SelectionItem &end);
     void setSelection(const Selection &newSelection);
@@ -490,7 +512,7 @@ private:
     MessageLayoutPtr lastReadMessage_;
 
     ThreadGuard snapshotGuard_;
-    std::vector<MessageLayoutPtr> snapshot_;
+    MessageLayoutSnapshot snapshot_;
     bool snapshotDirty_ = true;
 
     /// @brief The backing (internal) channel
@@ -604,6 +626,17 @@ private:
     const Context context_;
 
     LimitedQueue<MessageLayoutPtr> messages_;
+
+    // satorino: messages that aren't shown yet, see MessagePacer
+    struct PendingMessage {
+        MessagePtr message;
+        std::optional<MessageFlags> overridingFlags;
+        SteadyClock::time_point arrived;
+    };
+    std::deque<PendingMessage> pendingMessages_;
+    satorino::MessagePacer messagePacer_;
+    QTimer pendingMessagesTimer_;
+    SteadyClock::time_point lastPendingMessagesTick_;
 
     pajlada::Signals::SignalHolder signalHolder_;
 

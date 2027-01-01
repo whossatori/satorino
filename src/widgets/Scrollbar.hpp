@@ -114,6 +114,8 @@ private:
 
     QPropertyAnimation currentValueAnimation_;
 
+    /// satorino: grows up to this size
+    const size_t highlightsLimit_;
     boost::circular_buffer<ScrollbarHighlight> highlights_;
 
     std::optional<qreal> lastMessageMarkerRelativePosition_;

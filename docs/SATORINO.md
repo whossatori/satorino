@@ -1772,6 +1772,31 @@ app quits.
 There is no automatic switch to the old connection if the WebSocket can't
 connect.
 
+## Speed of busy chats
+
+- Steady flow: Twitch delivers some fast chats in bursts (up to 93 messages in
+  0.2 seconds, then silence for up to 2.8 seconds). `MessagePacer` decides how
+  many of the waiting messages a `ChannelView` shows per frame, based on the
+  average speed of the last 10 seconds. Nothing waits longer than
+  `/satorino/chat/steadyFlow` (3 seconds by default, 0 turns it off) plus one
+  frame. Own messages and answers to commands show everything right away.
+  Only the chat of a visible split waits. Popups and hidden tabs don't, and
+  logs, sounds and the underlying channel get messages without a delay.
+- With it turned off, messages still wait for the next frame (16 ms), so
+  messages that arrive together are laid out together.
+- The snapshot of a `ChannelView` is a `boost::circular_buffer` that new
+  messages are added to. It used to be copied for every message, as were all
+  messages of the channel for the similarity filter, even if it was off. Both
+  took about 63% of the time with 40,000 messages in a chat.
+- `LimitedQueue` and the scrollbar highlights grow up to their limit instead of
+  reserving all of it. 47 empty tabs reserved 604 MB with a scrollback limit of
+  100,000, and 133 MB with 1,000.
+- While the window is minimized, new messages aren't laid out.
+- `.github/workflows/speed.yml` builds with link time optimization when the
+  `speed` branch is pushed. Its summary compares the build with the latest
+  release using `.CI/satorino-speed-test.py`, and a second job runs the tests
+  of this section.
+
 ## Controls of player splits
 
 - "Low latency" in the menu of the cog wheel (and the context menu) starts one

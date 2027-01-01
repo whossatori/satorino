@@ -6,6 +6,7 @@
 
 #include <boost/circular_buffer.hpp>
 
+#include <algorithm>
 #include <cassert>
 #include <mutex>
 #include <optional>
@@ -21,11 +22,36 @@ class LimitedQueue
 public:
     LimitedQueue(size_t limit = 1000)
         : limit_(limit)
-        , buffer_(limit)
+        // satorino: memory is only used as the queue fills up, see #grow
+        , buffer_(std::min(limit, INITIAL_CAPACITY))
     {
     }
 
 private:
+    static constexpr size_t INITIAL_CAPACITY = 16;
+
+    /// satorino: make room for more items, up to the limit
+    ///
+    /// This does not lock and invalidates iterators
+    void grow(size_t items)
+    {
+        const auto needed =
+            std::min(this->buffer_.size() + items, this->limit_);
+        if (needed > this->buffer_.capacity())
+        {
+            this->buffer_.set_capacity(std::min(
+                std::max(needed, this->buffer_.capacity() * 2), this->limit_));
+        }
+    }
+
+    /// satorino: true if the next item replaces the oldest one
+    ///
+    /// This does not lock
+    [[nodiscard]] bool isFull() const
+    {
+        return this->buffer_.size() >= this->limit_;
+    }
+
     /// Property Accessors
     /**
      * @brief Return the amount of space left in the buffer
@@ -140,11 +166,12 @@ public:
     {
         std::unique_lock lock(this->mutex_);
 
-        bool full = this->buffer_.full();
+        bool full = this->isFull();
         if (full)
         {
             deleted = this->buffer_.front();
         }
+        this->grow(1);
         this->buffer_.push_back(item);
         return full;
     }
@@ -159,7 +186,8 @@ public:
     {
         std::unique_lock lock(this->mutex_);
 
-        bool full = this->buffer_.full();
+        bool full = this->isFull();
+        this->grow(1);
         this->buffer_.push_back(item);
         return full;
     }
@@ -168,13 +196,14 @@ public:
     {
         std::unique_lock lock(this->mutex_);
 
-        while (!this->buffer_.full())
+        while (!this->isFull())
         {
             auto item = next();
             if (!item)
             {
                 break;
             }
+            this->grow(1);
             this->buffer_.push_front(std::move(item));
         }
     }
@@ -196,6 +225,7 @@ public:
         size_t numToPush = std::min(items.size(), this->space());
         std::vector<T> pushed;
         pushed.reserve(numToPush);
+        this->grow(numToPush);
 
         size_t f = items.size() - numToPush;
         size_t b = items.size() - 1;
@@ -303,6 +333,7 @@ public:
     {
         std::unique_lock lock(this->mutex_);
 
+        this->grow(1);
         Equals eq;
         for (auto it = this->buffer_.begin(); it != this->buffer_.end(); ++it)
         {
@@ -329,6 +360,7 @@ public:
     {
         std::unique_lock lock(this->mutex_);
 
+        this->grow(1);
         Equals eq;
         for (auto it = this->buffer_.begin(); it != this->buffer_.end(); ++it)
         {
@@ -347,6 +379,13 @@ public:
     {
         std::shared_lock lock(this->mutex_);
         return {this->buffer_.begin(), this->buffer_.end()};
+    }
+
+    /// satorino: like #getSnapshot, but reuses the given buffer
+    void copyTo(boost::circular_buffer<T> &target) const
+    {
+        std::shared_lock lock(this->mutex_);
+        target.assign(this->buffer_.begin(), this->buffer_.end());
     }
 
     [[nodiscard]] std::vector<T> lastN(size_t nItems) const

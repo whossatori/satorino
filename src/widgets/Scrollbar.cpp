@@ -35,7 +35,7 @@ namespace chatterino {
 Scrollbar::Scrollbar(size_t messagesLimit, ChannelView *parent)
     : BaseWidget(parent)
     , currentValueAnimation_(this, "currentValue_")
-    , highlights_(messagesLimit)
+    , highlightsLimit_(messagesLimit)
 {
     this->resize(static_cast<int>(16 * this->scale()), 100);
     this->currentValueAnimation_.setDuration(150);
@@ -76,18 +76,31 @@ boost::circular_buffer<ScrollbarHighlight> Scrollbar::getHighlights() const
 
 void Scrollbar::addHighlight(ScrollbarHighlight highlight)
 {
+    // satorino: memory is only used as the chat fills up
+    if (this->highlights_.full())
+    {
+        this->highlights_.set_capacity(
+            std::min(std::max<size_t>(16, this->highlights_.capacity() * 2),
+                     this->highlightsLimit_));
+    }
     this->highlights_.push_back(std::move(highlight));
 }
 
 void Scrollbar::addHighlightsAtStart(
     const std::vector<ScrollbarHighlight> &highlights)
 {
-    size_t nItems = std::min(highlights.size(), this->highlights_.capacity() -
+    size_t nItems = std::min(highlights.size(), this->highlightsLimit_ -
                                                     this->highlights_.size());
 
     if (nItems == 0)
     {
         return;
+    }
+
+    const auto needed = this->highlights_.size() + nItems;  // satorino
+    if (needed > this->highlights_.capacity())
+    {
+        this->highlights_.set_capacity(needed);
     }
 
     for (size_t i = 0; i < nItems; i++)

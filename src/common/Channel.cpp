@@ -17,6 +17,7 @@
 
 #include <QRegularExpression>
 
+#include <algorithm>
 #include <cassert>
 
 namespace {
@@ -513,7 +514,15 @@ MessagePtr Channel::findMessageByID(QStringView messageID)
 
 void Channel::applySimilarityFilters(const MessagePtr &message) const
 {
-    setSimilarityFlags(message, this->messages_.getSnapshot());
+    // satorino: this runs for every message, so don't copy all of them
+    if (!getSettings()->similarityEnabled)
+    {
+        return;
+    }
+
+    const int maxMessages = getSettings()->hideSimilarMaxMessagesToCheck;
+    setSimilarityFlags(message, this->messages_.lastN(static_cast<size_t>(
+                                    std::max(maxMessages, 0))));
 }
 
 MessageSinkTraits Channel::sinkTraits() const

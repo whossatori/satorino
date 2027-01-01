@@ -1524,6 +1524,10 @@ public:
 
     // satorino: Twitch chat through a WebSocket, see TwitchWebSocket.hpp
     BoolSetting satorinoChatWebSocket = {"/satorino/chat/webSocket", true};
+    // satorino: for how many milliseconds messages may be held back to turn
+    // bursts into a steady flow, see MessagePacer.hpp
+    QStringSetting satorinoChatSteadyFlow = {"/satorino/chat/steadyFlow",
+                                             "3000"};
 
     // satorino: badges hidden for single users, see HiddenBadges.hpp
     BoolSetting satorinoHiddenBadgesEnabled = {

@@ -257,6 +257,20 @@ void SatorinoPage::initLayout(GeneralPageView &layout)
         ->addKeywords({"websocket", "irc", "connection", "lag", "delay",
                        "pause", "freeze", "Twitch"})
         ->addTo(layout);
+    SettingWidget::dropdown(
+        "Steady chat flow", getSettings()->satorinoChatSteadyFlow,
+        {{"Off", "0"},
+         {"Wait up to 1 second", "1000"},
+         {"Wait up to 2 seconds", "2000"},
+         {"Wait up to 3 seconds", "3000"},
+         {"Wait up to 5 seconds (steadiest)", "5000"}})
+        ->setTooltip("Some fast chats arrive in big bursts with silence in "
+                     "between. This spreads them out, so that chat keeps "
+                     "moving. Your own messages are always shown right away, "
+                     "and slower chats are barely delayed.")
+        ->addKeywords({"smooth", "burst", "stream", "continuous", "delay",
+                       "speed", "fast", "lag"})
+        ->addTo(layout);
     layout.addTitle("Streams in splits");
     SettingWidget::checkbox("Block ads on Twitch streams",
                             getSettings()->satorinoPlayerBlockAds)

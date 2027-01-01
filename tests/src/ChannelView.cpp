@@ -29,6 +29,7 @@
 
 #include <algorithm>
 #include <memory>
+#include <vector>
 
 using namespace chatterino;
 
@@ -174,8 +175,8 @@ TEST(ChannelViewTest, ReusesSnapshotAndRefreshesAfterPause)
     const auto &snapshot = view.getMessagesSnapshot();
     ASSERT_EQ(snapshot.size(), 1);
     EXPECT_EQ(snapshot.front()->getMessagePtr(), first);
-    const auto *storage = snapshot.data();
-    EXPECT_EQ(view.getMessagesSnapshot().data(), storage);
+    const auto *storage = &snapshot.front();
+    EXPECT_EQ(&view.getMessagesSnapshot().front(), storage);
 
     view.pause(PauseReason::Mouse);
     const auto second = makeSystemMessage("second");
@@ -192,6 +193,51 @@ TEST(ChannelViewTest, ReusesSnapshotAndRefreshesAfterPause)
 
     view.clearMessages();
     EXPECT_TRUE(view.getMessagesSnapshot().empty());
+}
+
+// satorino: new messages are added to the snapshot without copying the others
+TEST(ChannelViewTest, SnapshotFollowsNewMessages)
+{
+    MockApplication mockApplication;
+    constexpr size_t limit = 100;
+    ChannelView view(nullptr, ChannelView::Context::None, limit);
+    view.setChannel(std::make_shared<Channel>("test", Channel::Type::None));
+    view.setPausable(true);
+
+    std::vector<MessagePtr> expected;
+    const auto add = [&](const QString &text) {
+        const auto message = makeSystemMessage(text);
+        view.channel()->addMessage(message, MessageContext::Repost);
+        expected.push_back(message);
+        if (expected.size() > limit)
+        {
+            expected.erase(expected.begin());
+        }
+    };
+    const auto shown = [&] {
+        std::vector<MessagePtr> messages;
+        for (const auto &layout : view.getMessagesSnapshot())
+        {
+            messages.push_back(layout->getMessagePtr());
+        }
+        return messages;
+    };
+
+    for (size_t i = 0; i < limit * 2; i++)
+    {
+        add(QString::number(i));
+        ASSERT_EQ(shown(), expected);
+    }
+
+    const auto before = expected;
+    view.pause(PauseReason::Mouse);
+    add("while paused");
+    EXPECT_EQ(shown(), before);
+    view.unpause(PauseReason::Mouse);
+    EXPECT_EQ(shown(), expected);
+
+    add("after");
+    EXPECT_EQ(shown(), expected);
 }
 
 TEST(ChannelViewTest, PinMenu)

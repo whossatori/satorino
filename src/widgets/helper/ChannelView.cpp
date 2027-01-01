@@ -26,6 +26,7 @@
 #include "messages/MessageThread.hpp"
 #include "providers/colors/ColorProvider.hpp"
 #include "providers/emoji/Emojis.hpp"
+#include "providers/kick/KickAccount.hpp"
 #include "providers/kick/KickApi.hpp"
 #include "providers/kick/KickChannel.hpp"
 #include "providers/kick/KickChatServer.hpp"
@@ -102,6 +103,9 @@ constexpr size_t TOOLTIP_EMOTE_ENTRIES_LIMIT = 7;
 using namespace chatterino;
 
 constexpr int SCROLLBAR_PADDING = 8;
+// satorino: new messages are added at most once per frame
+constexpr std::chrono::milliseconds FRAME_TIME{16};
+constexpr std::chrono::milliseconds MINIMIZED_CHECK_TIME{250};
 constexpr int MAX_AUTO_TRANSLATIONS_IN_FLIGHT_PER_CHANNEL = 5;
 
 QString messageTextForTranslation(const MessagePtr &message)
@@ -1082,7 +1086,7 @@ bool isAutoModReviewActionLink(Link::Type type)
 const QString AUTOMOD_REVIEW_REASON = QStringLiteral("AutoMod review");
 
 MessagePtr findReplyTargetInDirection(
-    const std::vector<MessageLayoutPtr> &messages, const MessagePtr &current,
+    const MessageLayoutSnapshot &messages, const MessagePtr &current,
     ReplyTargetDirection direction)
 {
     const auto isReplyable = [](const MessageLayoutPtr &layout) {
@@ -1097,22 +1101,21 @@ MessagePtr findReplyTargetInDirection(
         {
             return nullptr;
         }
-        const auto target = std::ranges::find_if(messages.rbegin(),
-                                                 messages.rend(), isReplyable);
+        const auto target =
+            std::find_if(messages.rbegin(), messages.rend(), isReplyable);
         return target == messages.rend() ? nullptr : (*target)->getMessagePtr();
     }
 
     const auto currentIt =
-        std::ranges::find_if(messages.rbegin(), messages.rend(),
-                             [&current](const MessageLayoutPtr &layout) {
-                                 return layout->getMessagePtr() == current;
-                             });
+        std::find_if(messages.rbegin(), messages.rend(),
+                     [&current](const MessageLayoutPtr &layout) {
+                         return layout->getMessagePtr() == current;
+                     });
     if (direction == ReplyTargetDirection::Older)
     {
         const auto begin = currentIt == messages.rend() ? messages.rbegin()
                                                         : std::next(currentIt);
-        const auto target =
-            std::ranges::find_if(begin, messages.rend(), isReplyable);
+        const auto target = std::find_if(begin, messages.rend(), isReplyable);
         return target == messages.rend() ? nullptr : (*target)->getMessagePtr();
     }
 
@@ -1121,7 +1124,7 @@ MessagePtr findReplyTargetInDirection(
         return nullptr;
     }
     const auto target =
-        std::ranges::find_if(currentIt.base(), messages.end(), isReplyable);
+        std::find_if(currentIt.base(), messages.end(), isReplyable);
     return target == messages.end() ? nullptr : (*target)->getMessagePtr();
 }
 
@@ -1185,6 +1188,14 @@ ChannelView::ChannelView(InternalCtor /*tag*/, QWidget *parent, Split *split,
 
     this->clickTimer_.setSingleShot(true);
     this->clickTimer_.setInterval(500);
+
+    // satorino
+    this->pendingMessagesTimer_.setSingleShot(true);
+    this->pendingMessagesTimer_.setTimerType(Qt::PreciseTimer);
+    QObject::connect(&this->pendingMessagesTimer_, &QTimer::timeout, this,
+                     [this] {
+                         this->pendingMessagesTick();
+                     });
 
     this->scrollTimer_.setInterval(20);
     QObject::connect(&this->scrollTimer_, &QTimer::timeout, this, [this] {
@@ -1715,6 +1726,13 @@ void ChannelView::showEvent(QShowEvent * /*event*/)
         this->refilterAutoModQueue();
     }
 
+    if (!this->pendingMessages_.empty())
+    {
+        // satorino: they arrived while the window was minimized
+        this->showAllPendingMessages();
+        this->layoutQueued_ = true;
+    }
+
     if (this->layoutQueued_)
     {
         this->performLayout(/*causedByScrollbar=*/false,
@@ -1758,8 +1776,7 @@ void ChannelView::performLayout(bool causedByScrollbar, bool disableAnimation)
                                   !this->scrollBar_->isAtBottom());
 }
 
-void ChannelView::layoutVisibleMessages(
-    const std::vector<MessageLayoutPtr> &messages)
+void ChannelView::layoutVisibleMessages(const MessageLayoutSnapshot &messages)
 {
     const auto start = size_t(this->scrollBar_->getRelativeCurrentValue());
     const auto layoutWidth = this->getLayoutWidth();
@@ -1800,7 +1817,7 @@ void ChannelView::layoutVisibleMessages(
     }
 }
 
-void ChannelView::updateScrollbar(const std::vector<MessageLayoutPtr> &messages,
+void ChannelView::updateScrollbar(const MessageLayoutSnapshot &messages,
                                   bool causedByScrollbar, bool disableAnimation)
 {
     if (messages.size() == 0)
@@ -1817,13 +1834,31 @@ void ChannelView::updateScrollbar(const std::vector<MessageLayoutPtr> &messages,
     auto [selectedChannel, mcFlags] = this->getMultiChannelInfo();
     flags = flags | mcFlags;
 
+    // satorino: these messages are about to be shown. Keep their layouts, so
+    // that the text of new messages doesn't have to be measured twice.
+    const bool keepLayouts =
+        this->enableScrollingToBottom_ && this->showingLatestMessages_ &&
+        !causedByScrollbar && this->isVisible() &&
+        !this->window()->isMinimized();
+
     // convert i to int since it checks >= 0
     for (auto i = int(messages.size()) - 1; i >= 0; i--)
     {
         auto *message = messages[i].get();
 
-        message->layoutForMeasurement(this->makeLayoutContext(
-            *message->getMessage(), flags, selectedChannel, layoutWidth));
+        const auto context = this->makeLayoutContext(
+            *message->getMessage(), flags, selectedChannel, layoutWidth);
+        if (keepLayouts && !message->hasCache())
+        {
+            // satorino: freed by the next paint if it isn't visible then
+            message->layout(context, false);
+            this->messagesOnScreen_.insert(messages[i]);
+            this->queueUpdate();
+        }
+        else
+        {
+            message->layoutForMeasurement(context);
+        }
 
         h -= message->getHeight();
 
@@ -1868,14 +1903,15 @@ void ChannelView::setVerticalOffset(int offset)
 }
 
 void ChannelView::updateScrollbarLastMessageMarker(
-    const std::vector<MessageLayoutPtr> &messages)
+    const MessageLayoutSnapshot &messages)
 {
     std::optional<qreal> markerPosition = std::nullopt;
 
     if (getSettings()->showLastMessageIndicator &&
         this->scrollBar_->isVisible() && this->lastReadMessage_)
     {
-        const auto it = std::ranges::find(messages, this->lastReadMessage_);
+        const auto it = std::find(messages.begin(), messages.end(),
+                                  this->lastReadMessage_);
 
         if (it != messages.end())
         {
@@ -1892,6 +1928,7 @@ void ChannelView::clearMessages()
 {
     // Clear all stored messages in this chat widget
     this->messages_.clear();
+    this->pendingMessages_.clear();  // satorino
     this->snapshotDirty_ = true;
     this->nukePreviewMessageIds_.clear();
     this->lastReadMessage_.reset();
@@ -1916,8 +1953,7 @@ QString ChannelView::getSelectedText()
 {
     QString result = "";
 
-    const std::vector<MessageLayoutPtr> &messagesSnapshot =
-        this->getMessagesSnapshot();
+    const MessageLayoutSnapshot &messagesSnapshot = this->getMessagesSnapshot();
 
     Selection selection = this->selection_;
 
@@ -2023,13 +2059,13 @@ const std::optional<MessageElementFlags> &ChannelView::getOverrideFlags() const
     return this->overrideFlags_;
 }
 
-const std::vector<MessageLayoutPtr> &ChannelView::getMessagesSnapshot()
+const MessageLayoutSnapshot &ChannelView::getMessagesSnapshot()
 {
     this->snapshotGuard_.guard();
     // satorino: mouse hit-testing and paint share the last message snapshot.
     if (this->snapshotDirty_ && !this->paused())
     {
-        this->snapshot_ = this->messages_.getSnapshot();
+        this->messages_.copyTo(this->snapshot_);
         this->snapshotDirty_ = false;
     }
 
@@ -2500,10 +2536,164 @@ ChannelPtr ChannelView::effectiveSourceChannel() const
     return base;
 }
 
+bool ChannelView::canDelayMessages() const
+{
+    return this->split_ != nullptr && this->isVisible() &&
+           &this->split_->getChannelView() == this &&
+           !this->isAutoModReviewChannel();
+}
+
+bool ChannelView::shouldShowNow(const Message &message) const
+{
+    // Answers to commands and connection messages. The other system messages
+    // are part of the chat.
+    if (message.flags.has(MessageFlag::System))
+    {
+        return !message.flags.hasAny(
+            MessageFlag::Timeout, MessageFlag::Untimeout,
+            MessageFlag::ModerationAction, MessageFlag::Subscription,
+            MessageFlag::JoinPart, MessageFlag::InvalidReplyTarget);
+    }
+
+    auto *accounts = getApp()->getAccounts();
+    switch (message.platform)
+    {
+        case MessagePlatform::AnyOrTwitch: {
+            const auto account = accounts->twitch.getCurrent();
+            return !account->isAnon() && message.userID == account->getUserId();
+        }
+        case MessagePlatform::Kick: {
+            const auto account = accounts->kick.current();
+            return !account->isAnonymous() &&
+                   message.userID == QString::number(account->userID());
+        }
+        case MessagePlatform::YouTube:
+            return false;
+    }
+    return false;
+}
+
 void ChannelView::messageAppended(MessagePtr &message,
                                   std::optional<MessageFlags> overridingFlags)
 {
-    auto *messageFlags = &message->flags;
+    if (!this->canDelayMessages())
+    {
+        this->showAllPendingMessages();
+        this->showMessage(message, overridingFlags);
+        this->queueLayout();
+        return;
+    }
+
+    const auto now = SteadyClock::now();
+    this->messagePacer_.arrived(now);
+    this->pendingMessages_.push_back({message, overridingFlags, now});
+
+    if (this->shouldShowNow(*message))
+    {
+        this->showAllPendingMessages();
+    }
+    else if (!this->pendingMessagesTimer_.isActive())
+    {
+        const auto next = this->lastPendingMessagesTick_ + FRAME_TIME;
+        this->pendingMessagesTimer_.start(std::max(
+            std::chrono::ceil<std::chrono::milliseconds>(next - now),
+            std::chrono::milliseconds{0}));
+    }
+}
+
+void ChannelView::pendingMessagesTick()
+{
+    if (this->pendingMessages_.empty())
+    {
+        this->messagePacer_.rest();
+        return;
+    }
+
+    if (this->window()->isMinimized())
+    {
+        // Nobody can see them, so don't spend time on them yet
+        while (this->pendingMessages_.size() > this->messages_.limit())
+        {
+            this->pendingMessages_.pop_front();
+        }
+        this->pendingMessagesTimer_.start(MINIMIZED_CHECK_TIME);
+        return;
+    }
+
+    const auto now = SteadyClock::now();
+    this->lastPendingMessagesTick_ = now;
+
+    // Nothing moves while paused or scrolled up, so there's nothing to smooth
+    auto count = this->pendingMessages_.size();
+    const std::chrono::milliseconds maxDelay{
+        getSettings()->satorinoChatSteadyFlow.getValue().toInt()};
+    if (maxDelay.count() > 0 && this->showingLatestMessages_ && !this->paused())
+    {
+        count = this->messagePacer_.take(
+            now, count, this->pendingMessages_.front().arrived, maxDelay);
+    }
+    this->showPendingMessages(count);
+
+    if (this->pendingMessages_.empty())
+    {
+        this->messagePacer_.rest();
+    }
+    else
+    {
+        this->pendingMessagesTimer_.start(FRAME_TIME);
+    }
+}
+
+void ChannelView::showPendingMessages(size_t count)
+{
+    if (count == 0)
+    {
+        return;
+    }
+
+    for (; count > 0 && !this->pendingMessages_.empty(); --count)
+    {
+        const auto pending = std::move(this->pendingMessages_.front());
+        this->pendingMessages_.pop_front();
+        this->showMessage(pending.message, pending.overridingFlags);
+    }
+    this->queueLayout();
+}
+
+void ChannelView::showAllPendingMessages()
+{
+    this->showPendingMessages(this->pendingMessages_.size());
+}
+
+bool ChannelView::pushMessageLayout(const MessageLayoutPtr &layout)
+{
+    const bool removedOldest = this->messages_.pushBack(layout);
+
+    // The snapshot has to stay the same while paused
+    if (this->snapshotDirty_ || this->paused())
+    {
+        this->snapshotDirty_ = true;
+        return removedOldest;
+    }
+
+    if (removedOldest && !this->snapshot_.empty())
+    {
+        this->snapshot_.pop_front();
+    }
+    if (this->snapshot_.full())
+    {
+        this->snapshot_.set_capacity(
+            std::max<size_t>(64, this->snapshot_.capacity() * 2));
+    }
+    this->snapshot_.push_back(layout);
+    return removedOldest;
+}
+
+void ChannelView::showMessage(
+    const MessagePtr &message,
+    const std::optional<MessageFlags> &overridingFlags)
+{
+    const auto *messageFlags = &message->flags;
     if (overridingFlags)
     {
         messageFlags = &*overridingFlags;
@@ -2531,8 +2721,7 @@ void ChannelView::messageAppended(MessagePtr &message,
         this->scrollBar_->offsetMaximum(1);
     }
 
-    const bool removedOldest = this->messages_.pushBack(messageRef);
-    this->snapshotDirty_ = true;
+    const bool removedOldest = this->pushMessageLayout(messageRef);
     if (removedOldest)
     {
         if (this->paused())
@@ -2576,8 +2765,6 @@ void ChannelView::messageAppended(MessagePtr &message,
         this->scrollBar_->addHighlight(scrollbarHighlightForMessage(
             message, this->nukePreviewMessageIds_));
     }
-
-    this->queueLayout();
 }
 
 void ChannelView::messageAddedAtStart(std::vector<MessagePtr> &messages)
@@ -2642,6 +2829,15 @@ void ChannelView::messageReplaced(size_t hint, const MessagePtr &prev,
     });
     if (!optItem)
     {
+        // satorino: it might not be shown yet
+        for (auto &pending : this->pendingMessages_)
+        {
+            if (pending.message == prev)
+            {
+                pending.message = replacement;
+                break;
+            }
+        }
         return;
     }
     const auto &[index, oldItem] = *optItem;
@@ -2667,6 +2863,7 @@ void ChannelView::messagesUpdated()
     auto snapshot = this->channel_->getMessageSnapshot();
 
     this->messages_.clear();
+    this->pendingMessages_.clear();  // satorino
     this->snapshotDirty_ = true;
     this->scrollBar_->clearHighlights();
     this->scrollBar_->resetBounds();
@@ -2817,6 +3014,7 @@ bool ChannelView::scrollToMessage(const MessagePtr &message)
         return false;
     }
 
+    this->showAllPendingMessages();  // satorino
     auto &messagesSnapshot = this->getMessagesSnapshot();
     if (messagesSnapshot.size() == 0)
     {
@@ -2853,6 +3051,7 @@ bool ChannelView::scrollToMessage(const MessagePtr &message)
 
 bool ChannelView::scrollToMessageId(const QString &messageId)
 {
+    this->showAllPendingMessages();  // satorino
     auto &messagesSnapshot = this->getMessagesSnapshot();
     if (messagesSnapshot.size() == 0)
     {
@@ -2974,7 +3173,7 @@ void ChannelView::updateReplyNavigationScrollState()
 }
 
 qreal ChannelView::scrollPositionForReplyTarget(
-    const std::vector<MessageLayoutPtr> &messages, size_t targetIndex,
+    const MessageLayoutSnapshot &messages, size_t targetIndex,
     int visibleHeight)
 {
     auto remainingHeight = visibleHeight;
@@ -3306,8 +3505,9 @@ void ChannelView::drawMessages(QPainter &painter, const QRegion &area)
              !replyNavigationTargetFound)
     {
         // The target is outside the drawn range, so align it to the top
-        const auto target = std::ranges::find_if(
-            messagesSnapshot, [this](const MessageLayoutPtr &layout) {
+        const auto target = std::find_if(
+            messagesSnapshot.begin(), messagesSnapshot.end(),
+            [this](const MessageLayoutPtr &layout) {
                 return layout->getMessagePtr() == this->replyNavigationTarget_;
             });
         if (target != messagesSnapshot.end())
@@ -4809,6 +5009,7 @@ void ChannelView::mouseDoubleClickEvent(QMouseEvent *event)
 
 void ChannelView::hideEvent(QHideEvent * /*event*/)
 {
+    this->showAllPendingMessages();  // satorino
     this->clearMessageCaches();
     // showEvent lays the visible messages out again
     this->layoutQueued_ = true;
@@ -4899,11 +5100,12 @@ bool ChannelView::isSelectedAutoModReview(const Message &message) const
 bool ChannelView::isAutoModReviewVisible(const QString &key)
 {
     const auto &snapshot = this->getMessagesSnapshot();
-    return std::ranges::any_of(snapshot, [&key](const auto &layout) {
-        const auto *message = layout->getMessage();
-        return message != nullptr && message->autoModReview &&
-               message->autoModReview->key == key;
-    });
+    return std::any_of(
+        snapshot.begin(), snapshot.end(), [&key](const auto &layout) {
+            const auto *message = layout->getMessage();
+            return message != nullptr && message->autoModReview &&
+                   message->autoModReview->key == key;
+        });
 }
 
 void ChannelView::refilterAutoModQueue()
@@ -5658,15 +5860,16 @@ MessageLayoutContext ChannelView::makeLayoutContext(const Message &message,
                                                     Channel *selectedChannel,
                                                     int width) const
 {
+    const auto scale = this->scale();  // satorino: this isn't a cheap getter
     return {
         .messageColors = this->messageColors_,
         .flags = flags,
         .width = width,
-        .scale = this->scale(),
+        .scale = scale,
         .imageScale = this->overrideImageScale_.value_or(
-            this->scale() * static_cast<float>(this->devicePixelRatio())),
-        .emoteScale = this->overrideEmoteScale_.value_or(this->scale()),
-        .badgeScale = this->overrideBadgeScale_.value_or(this->scale()),
+            scale * static_cast<float>(this->devicePixelRatio())),
+        .emoteScale = this->overrideEmoteScale_.value_or(scale),
+        .badgeScale = this->overrideBadgeScale_.value_or(scale),
         .centerBadges = this->centerBadges_,
         .selectedChannel = selectedChannel,
         .message = message,

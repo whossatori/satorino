@@ -56,6 +56,46 @@ TEST(LimitedQueue, PushBack)
     SNAPSHOT_EQUALS(snapshot1, {1, 2}, "first snapshot same 3");
 }
 
+// satorino: the memory grows in steps, which must not be noticeable
+TEST(LimitedQueue, Grows)
+{
+    constexpr size_t limit = 100;
+    LimitedQueue<int> queue(limit);
+    std::vector<int> expected;
+
+    for (int i = 0; i < 250; i++)
+    {
+        EXPECT_EQ(queue.pushBack(i), expected.size() == limit);
+        expected.push_back(i);
+        if (expected.size() > limit)
+        {
+            expected.erase(expected.begin());
+        }
+        ASSERT_EQ(queue.getSnapshot(), expected);
+    }
+
+    LimitedQueue<int> front(limit);
+    front.pushBack(1000);
+    EXPECT_EQ(front.pushFront(std::vector<int>(40, 1)).size(), 40);
+    EXPECT_EQ(front.pushFront(std::vector<int>(80, 2)).size(), 59);
+    EXPECT_EQ(front.getSnapshot().size(), limit);
+    EXPECT_EQ(front.getSnapshot().back(), 1000);
+    EXPECT_TRUE(front.pushFront({3}).empty());
+
+    LimitedQueue<int> inserted(limit);
+    for (int i = 0; i < 16; i++)
+    {
+        inserted.pushBack(i);
+    }
+    EXPECT_TRUE(inserted.insertBefore(8, 100));
+    EXPECT_TRUE(inserted.insertAfter(8, 101));
+    const auto snapshot = inserted.getSnapshot();
+    ASSERT_EQ(snapshot.size(), 18);
+    EXPECT_EQ(snapshot[8], 100);
+    EXPECT_EQ(snapshot[9], 8);
+    EXPECT_EQ(snapshot[10], 101);
+}
+
 TEST(LimitedQueue, PushFront)
 {
     LimitedQueue<int> queue(5);
